@@ -41,10 +41,10 @@ Automatic approval requires the actual operation's absolute working directory. B
 If the provider does not supply `cwd`, a proposed POSIX command must establish its intended directory with this exact literal prefix:
 
 ```sh
-builtin cd -- '/absolute/intended/directory' && complete-command
+cd -- '/absolute/intended/directory' && complete-command
 ```
 
-The single-quoted absolute directory must be literal (no concatenated quote fragments or preceding commands). The `builtin` form avoids a shell function overriding `cd`, and `&&` prevents the body running if the directory change fails. The reviewer still judges the entire operation, including subsequent directory changes and shell side effects. This is a metadata requirement, not an authorization allowlist. Commands without sufficient directory context stay pending **before inference**, including apparently absolute operands, because arbitrary shell programs can still depend on their starting directory.
+The single-quoted absolute directory must be literal (no concatenated quote fragments or preceding commands). Plain `cd` preserves OpenCode’s directory permission analysis; do not replace it with `builtin cd` or another wrapper. `&&` prevents the body running if the directory change fails. As with other shell commands, this assumes the configured shell’s ordinary command semantics; a custom `cd` function or alias that changes those semantics makes this form unsuitable. The reviewer still judges the entire operation, including subsequent directory changes and shell side effects. This is a metadata requirement, not an authorization allowlist. Commands without sufficient directory context stay pending **before inference**, including apparently absolute operands, because arbitrary shell programs can still depend on their starting directory.
 
 For enabled OpenCode threads, the plugin supplies this formatting guidance when BB next configures the agent. It does not rewrite pending operations, restart a running turn, grant authority, or affect other providers. A command already pending when review is enabled may still need manual resolution. If a literal POSIX prefix is unsuitable, use manual approval.
 
@@ -114,3 +114,5 @@ bun evaluate.ts /absolute/path/to/evaluation.json
 ```
 
 The evaluation script needs Bun and an active local model; `REVIEWER_MODEL` selects another LM Studio model. It sends proposed operations as text and never executes them. Unit and SDK-harness checks cover one-shot resolution, duplicate events, cancellation, manual resolution, changed input/configuration, observation mode, missing context, restart behavior, invalid stored configuration, malformed replies, redirects, response limits, and actual HTTP timeouts. See [EVALUATION.md](EVALUATION.md) for observed model mistakes and live acceptance results.
+
+Native execution settings such as background mode and timeout are absent from BB’s normalized approval payload. The reviewer is explicitly told they are unknown and must abstain when authorization depends on them; requested settings are not evidence of the actual settings.

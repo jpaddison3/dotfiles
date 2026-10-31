@@ -18,6 +18,7 @@ export type ReviewInput = {
   currentRequestSeq?: number;
   currentAgentRequest?: unknown;
   executionContext?: {
+    nativeExecutionSettings: "unavailable";
     cwd: string;
     source: "provider" | "literal-command-prefix";
   };

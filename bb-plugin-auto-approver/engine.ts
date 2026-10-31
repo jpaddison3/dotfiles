@@ -8,7 +8,7 @@ import {
   AUTHORITY_TYPES,
   hasQueuedHumanInput,
 } from "./context.js";
-import { MissingOperationContextError } from "./operation.js";
+import { commandContext, MissingOperationContextError } from "./operation.js";
 import { review } from "./reviewer.js";
 import type { Config, Decision, Interaction, ReviewInput } from "./types.js";
 export type Record = {
@@ -139,7 +139,7 @@ export class Engine {
           continue;
         // One operation per job keeps a thread's parallel approval batch from
         // occupying a reviewer slot indefinitely. The sweep schedules the rest.
-        await this.process(interaction, controller.signal);
+        await this.process(interaction, thread, controller.signal);
         break;
       }
     } catch (error) {
@@ -156,7 +156,11 @@ export class Engine {
     }
   }
 
-  private async process(interaction: Interaction, signal: AbortSignal) {
+  private async process(
+    interaction: Interaction,
+    thread: Thread,
+    signal: AbortSignal,
+  ) {
     const config = this.store.config(interaction.threadId);
     if (!config || !approval(interaction)) return;
     const prior = this.store.get(interaction.id);
@@ -183,10 +187,7 @@ export class Engine {
       );
     };
     try {
-      const thread = await this.sdk.threads.get({
-        threadId: interaction.threadId,
-        signal,
-      });
+      commandContext(interaction);
       if (!isActiveOpenCode(thread))
         throw new Error("Thread is no longer an active OpenCode session");
       const wait = this.waits.get(interaction.id);
@@ -194,18 +195,26 @@ export class Engine {
         prior?.state === "waiting-input" &&
         wait?.fingerprint === fingerprint
       ) {
-        if (await hasQueuedHumanInput(this.sdk, interaction.threadId, signal))
+        try {
+          if (await hasQueuedHumanInput(this.sdk, interaction.threadId, signal))
+            return;
+          if (wait.authoritySeq !== undefined) {
+            const changed = await this.sdk.threads.events.list({
+              threadId: interaction.threadId,
+              types: AUTHORITY_TYPES,
+              afterSeq: String(wait.authoritySeq),
+              order: "asc",
+              limit: "1",
+              signal,
+            });
+            if (!changed.length) return;
+          }
+        } catch (error) {
+          if (signal.aborted) throw error;
+          this.log(
+            `Waiting probe ${interaction.id}: ${String(error).slice(0, 300)}; will retry`,
+          );
           return;
-        if (wait.authoritySeq !== undefined) {
-          const changed = await this.sdk.threads.events.list({
-            threadId: interaction.threadId,
-            types: AUTHORITY_TYPES,
-            afterSeq: String(wait.authoritySeq),
-            order: "asc",
-            limit: "1",
-            signal,
-          });
-          if (!changed.length) return;
         }
       }
       this.waits.delete(interaction.id);

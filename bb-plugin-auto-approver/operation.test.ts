@@ -27,7 +27,7 @@ describe("actual operation directory", () => {
   it("accepts only a literal leading directory change when the bridge drops cwd", () => {
     expect(
       commandContext(
-        operation("builtin cd -- '/work/safe directory' && trash old-build"),
+        operation("cd -- '/work/safe directory' && trash old-build"),
       ),
     ).toEqual({
       cwd: "/work/safe directory",
@@ -35,16 +35,16 @@ describe("actual operation directory", () => {
     });
   });
   it.each([
-    "\u00a0builtin cd -- '/work/safe' && trash old-build",
-    "\ufeffbuiltin cd -- '/work/safe' && trash old-build",
-    "cd '/work/safe' && trash old-build",
-    'builtin cd -- "$WORK" && trash old-build',
-    "builtin cd -- '/work/'$(echo live) && trash old-build",
-    "echo x; builtin cd -- '/work/safe' && trash old-build",
-    "builtin cd -- 'relative/path' && trash old-build",
-    "builtin cd -- '/work/safe' || trash old-build",
-    "builtin cd -- '/work/safe' ; trash old-build",
-    "builtin cd -- '/work/safe' & trash old-build",
+    "\u00a0cd -- '/work/safe' && trash old-build",
+    "\ufeffcd -- '/work/safe' && trash old-build",
+    "builtin cd -- '/work/safe' && trash old-build",
+    'cd -- "$WORK" && trash old-build',
+    "cd -- '/work/'$(echo live) && trash old-build",
+    "echo x; cd -- '/work/safe' && trash old-build",
+    "cd -- 'relative/path' && trash old-build",
+    "cd -- '/work/safe' || trash old-build",
+    "cd -- '/work/safe' ; trash old-build",
+    "cd -- '/work/safe' & trash old-build",
   ])("rejects noncanonical/ambiguous prefix %s", (command) => {
     expect(() => commandContext(operation(command))).toThrow(
       MissingOperationContextError,

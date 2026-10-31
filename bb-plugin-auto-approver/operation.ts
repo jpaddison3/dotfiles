@@ -23,11 +23,11 @@ export function commandContext(interaction: Interaction): {
   // commands are accepted here. The model must still authorize the entire text,
   // including any subsequent directory changes and all side effects.
   const prefix =
-    /^[ \t]*builtin[ \t]+cd[ \t]+--[ \t]+'(\/[^'\x00-\x1f]*)'[ \t]*&&[ \t]*\S/u.exec(
+    /^[ \t]*cd[ \t]+--[ \t]+'(\/[^'\x00-\x1f]*)'[ \t]*&&[ \t]*\S/u.exec(
       command,
     );
   if (prefix) return { cwd: prefix[1], source: "literal-command-prefix" };
   throw new MissingOperationContextError(
-    "The pending operation has no actual working directory. Resolve manually, or propose a new command beginning with builtin cd -- '/absolute/directory' &&. The thread default and human-requested directory are not substitutes.",
+    "The pending operation has no actual working directory. Resolve manually, or propose a new command beginning with cd -- '/absolute/directory' &&. The thread default and human-requested directory are not substitutes.",
   );
 }

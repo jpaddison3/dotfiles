@@ -484,6 +484,8 @@ describe("cycle 3 safety and recovery", () => {
     await s.engine.scan("thr_test");
     expect(s.infer).not.toHaveBeenCalled();
     expect(s.resolve).not.toHaveBeenCalled();
+    expect(s.sdkHarness.callsTo("threads.events.list")).toHaveLength(0);
+    expect(s.sdkHarness.callsTo("threads.queuedMessages.list")).toHaveLength(0);
     expect(s.store.get("int_test")?.state).toBe("abstained");
   });
   it("pauses a queued human message and resumes when it is removed", async () => {
@@ -712,7 +714,7 @@ it("provides directory-format guidance only to opted-in OpenCode threads", async
     await harness.behavior.runCli(["enable", "thr_test"]);
     expect(
       (await harness.behavior.resolveAgentConfiguration(context)).instructions,
-    ).toContain("builtin cd");
+    ).toContain("cd");
     context.provider.id = "codex";
     expect(
       (await harness.behavior.resolveAgentConfiguration(context)).instructions,
@@ -787,4 +789,46 @@ it("cancels an unstarted queued job without reading that thread", async () => {
   releases.get("b")!();
   await Promise.all([first, second]);
   expect(started).toEqual(["a", "b"]);
+});
+
+it("ignores exhausted human queue rows", async () => {
+  const s = setup();
+  s.setQueue([
+    makeQueueEntry({
+      threadId: "thr_test",
+      initiator: "user",
+      senderThreadId: null,
+      sendAt: null,
+      state: "failed_exhausted",
+    }),
+  ]);
+  await s.engine.scan("thr_test");
+  expect(s.resolve).toHaveBeenCalledTimes(1);
+});
+it("keeps waiting-input recoverable through a temporary queue probe failure", async () => {
+  const s = setup();
+  s.setQueue([
+    makeQueueEntry({
+      threadId: "thr_test",
+      initiator: "user",
+      senderThreadId: null,
+      sendAt: null,
+    }),
+  ]);
+  await s.engine.scan("thr_test");
+  s.sdkHarness.stub("threads.queuedMessages.list", async () => {
+    throw new Error("temporary SDK outage");
+  });
+  await s.engine.scan("thr_test");
+  expect(s.store.get("int_test")?.state).toBe("waiting-input");
+  expect(s.resolve).not.toHaveBeenCalled();
+  s.sdkHarness.stub("threads.queuedMessages.list", async () => []);
+  await s.engine.scan("thr_test");
+  expect(s.resolve).toHaveBeenCalledTimes(1);
+});
+it("marks native execution settings unknown in the production inference envelope", async () => {
+  const s = setup();
+  await s.engine.scan("thr_test");
+  const input = vi.mocked(s.infer).mock.calls[0][1];
+  expect(input.executionContext?.nativeExecutionSettings).toBe("unavailable");
 });

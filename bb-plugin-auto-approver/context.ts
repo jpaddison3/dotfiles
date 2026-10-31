@@ -45,6 +45,7 @@ export async function hasQueuedHumanInput(
   const rows = await sdk.threads.queuedMessages.list({ threadId, signal });
   return rows.some(
     (row) =>
+      row.state !== "failed_exhausted" &&
       row.initiator === "user" &&
       row.senderThreadId === null &&
       (row.sendAt === null || row.sendAt <= Date.now()),
@@ -233,7 +234,10 @@ export function buildContext(
           ])[0],
         }
       : {}),
-    executionContext: commandContext(interaction),
+    executionContext: {
+      ...commandContext(interaction),
+      nativeExecutionSettings: "unavailable" as const,
+    },
     userRequests,
     rejectedHumanRequests,
     recentEvidence,

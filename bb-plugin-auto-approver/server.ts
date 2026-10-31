@@ -77,7 +77,7 @@ export default function plugin(bb: BbPluginApi) {
       tools: [],
       skills: [],
       instructions:
-        "Local approval review is enabled for this thread. BB's ACP bridge may omit the per-command working directory. For proposed POSIX shell operations intended for automatic review, establish the actual intended directory in the command itself: begin with builtin cd -- '/absolute/intended/directory' && followed by the complete operation. Choose the directory from the real task context, never guess or copy a human-requested path without checking your intended target. This exposes the directory for review; it does not grant authorization. Preserve the user's restrictions and manual-only decisions. Do not repackage a pending operation to bypass manual review. If a literal prefix is unsuitable, leave the request for manual approval.",
+        "Local approval review is enabled for this thread. BB's ACP bridge may omit the per-command working directory. For proposed POSIX shell operations intended for automatic review, establish the actual intended directory in the command itself: begin with cd -- '/absolute/intended/directory' && followed by the complete operation. Choose the directory from the real task context, never guess or copy a human-requested path without checking your intended target. This exposes the directory for review; it does not grant authorization. Preserve the user's restrictions and manual-only decisions. Do not repackage a pending operation to bypass manual review. If a literal prefix is unsuitable, leave the request for manual approval.",
     };
   });
   bb.events.on("interaction.pending", ({ interaction }) =>
@@ -166,7 +166,7 @@ export default function plugin(bb: BbPluginApi) {
             ).run(threadId, JSON.stringify(config));
             return json({
               ...config,
-              note: "Use accept-edits in the BB permission picker, or pass --permission-mode accept-edits on your next bb thread tell. Other modes are left untouched and will not be reviewed. The pending operation must provide its actual cwd or begin with builtin cd -- '/absolute/intended/directory' &&. Opted-in OpenCode agents receive formatting guidance on subsequent configuration passes. Existing terminal decisions require retry; approval intents cannot be retried.",
+              note: "Use accept-edits in the BB permission picker, or pass --permission-mode accept-edits on your next bb thread tell. Other modes are left untouched and will not be reviewed. The pending operation must provide its actual cwd or begin with cd -- '/absolute/intended/directory' &&. Opted-in OpenCode agents receive formatting guidance on subsequent configuration passes. Existing terminal decisions require retry; approval intents cannot be retried.",
             });
           },
         }),
@@ -175,9 +175,7 @@ export default function plugin(bb: BbPluginApi) {
           positionals,
           async run(input) {
             engine.cancel(input.positionals.thread);
-            db.prepare("DELETE FROM configs WHERE threadId = ?").run(
-              input.positionals.thread,
-            );
+            forget(input.positionals.thread);
             return json({ threadId: input.positionals.thread, enabled: false });
           },
         }),
