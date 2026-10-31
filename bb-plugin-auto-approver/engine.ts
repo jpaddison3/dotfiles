@@ -41,23 +41,30 @@ function isActiveOpenCode(thread: Thread): boolean {
   );
 }
 function transientSdkError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const value = error as { status?: number; code?: string; cause?: unknown };
-  return (
-    value.status === 408 ||
-    value.status === 429 ||
-    (value.status !== undefined && value.status >= 500) ||
-    [
-      "ECONNRESET",
-      "ECONNREFUSED",
-      "ETIMEDOUT",
-      "EPIPE",
-      "ENETUNREACH",
-    ].includes(value.code ?? "") ||
-    (value.cause !== undefined &&
-      value.cause !== error &&
-      transientSdkError(value.cause))
-  );
+  const seen = new Set<object>();
+  for (
+    let depth = 0;
+    depth < 64 && error && typeof error === "object" && !seen.has(error);
+    depth++
+  ) {
+    seen.add(error);
+    const value = error as { status?: number; code?: string; cause?: unknown };
+    if (
+      value.status === 408 ||
+      value.status === 429 ||
+      (value.status !== undefined && value.status >= 500) ||
+      [
+        "ECONNRESET",
+        "ECONNREFUSED",
+        "ETIMEDOUT",
+        "EPIPE",
+        "ENETUNREACH",
+      ].includes(value.code ?? "")
+    )
+      return true;
+    error = value.cause;
+  }
+  return false;
 }
 export class Engine {
   private active = new Map<string, AbortController>();
@@ -211,6 +218,7 @@ export class Engine {
       );
     };
     let readingSdk = true;
+    let inferenceCompleted = false;
     try {
       commandContext(interaction);
       const wait = this.waits.get(interaction.id);
@@ -247,6 +255,7 @@ export class Engine {
       readingSdk = false;
       const decision = await this.infer(config, snapshot.input, signal);
       readingSdk = true;
+      inferenceCompleted = true;
       if (this.stopped) return;
       if (signal.aborted) {
         save("stale", "Review canceled before approval");
@@ -337,14 +346,16 @@ export class Engine {
         );
       } else
         save(
-          readingSdk && transientSdkError(error)
+          readingSdk && !inferenceCompleted && transientSdkError(error)
             ? "pending-review"
             : error instanceof AwaitingInputError
               ? "waiting-input"
               : error instanceof MissingOperationContextError
                 ? "abstained"
                 : "failed",
-          String(error).slice(0, 600),
+          inferenceCompleted
+            ? `Post-inference validation failed; explicit retry required: ${String(error).slice(0, 450)}`
+            : String(error).slice(0, 600),
         );
     }
   }

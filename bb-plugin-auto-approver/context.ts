@@ -206,6 +206,7 @@ export function buildContext(
       throw new Error("Current user request includes unsupported attachments");
     return {
       seq: e.seq,
+      createdAt: e.createdAt,
       ...(attachments.length ? { omittedAttachments: attachments } : {}),
       text: visible
         .filter((b) => b.type === "text")
@@ -276,7 +277,16 @@ export function buildContext(
   };
   if (Buffer.byteLength(JSON.stringify(input)) > MAX_CONTEXT_BYTES)
     throw new Error(
-      "Context exceeds 96 KiB; leaving request pending without truncating human authority or operation",
+      `Context exceeds 96 KiB; leaving request pending without truncating human authority or operation.${
+        failedQueuedHumanRequests?.length
+          ? ` Exhausted human queue rows are included (${failedQueuedHumanRequests
+              .slice(0, 12)
+              .map((row) => row.id)
+              .join(
+                ", ",
+              )}); inspect the BB queue and delete obsolete failed rows to remove their text/restrictions before retrying.`
+          : ""
+      }`,
     );
   return input;
 }

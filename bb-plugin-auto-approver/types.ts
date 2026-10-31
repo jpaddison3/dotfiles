@@ -23,14 +23,19 @@ export type ReviewInput = {
     leadingDirectory?: string;
     source: "provider" | "literal-command-prefix";
   };
-  userRequests: { seq: number; text: string; omittedAttachments?: string[] }[];
+  userRequests: {
+    seq: number;
+    createdAt?: number;
+    text: string;
+    omittedAttachments?: string[];
+  }[];
   failedQueuedHumanRequests?: {
     id: string;
     createdAt: number;
     text: string;
     omittedAttachments: string[];
   }[];
-  rejectedHumanRequests?: { seq: number; text: string }[];
+  rejectedHumanRequests?: { seq: number; createdAt?: number; text: string }[];
   recentEvidence: unknown[];
   operation: unknown;
 };

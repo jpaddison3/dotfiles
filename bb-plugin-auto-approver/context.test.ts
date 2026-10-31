@@ -401,3 +401,48 @@ it("retains exhausted human messages as restrictions, and detects edits during i
     "input",
   );
 });
+
+it("gives accepted, rejected and failed human messages comparable creation times", async () => {
+  const history = events();
+  history[0].createdAt = 2000;
+  const rejected = request(3, "rejected", "Wait until confirmation");
+  rejected.createdAt = 3000;
+  history.push(rejected, {
+    seq: 4,
+    type: "client/turn/rejected",
+    data: { requestId: "rejected" },
+    scope: { kind: "thread" },
+    createdAt: 3001,
+  } as Event);
+  const failed = [
+    {
+      id: "failed-human",
+      createdAt: 1000,
+      text: "Wait",
+      omittedAttachments: [],
+    },
+  ];
+  const input = buildContext(history, interaction(), [], failed);
+  expect(input.userRequests[0].createdAt).toBe(2000);
+  expect(input.rejectedHumanRequests?.[0].createdAt).toBe(3000);
+  expect(input.failedQueuedHumanRequests?.[0].createdAt).toBe(1000);
+});
+it("identifies included exhausted queue rows when full human text overflows the context budget", () => {
+  expect(() =>
+    buildContext(
+      events(),
+      interaction(),
+      [],
+      [
+        {
+          id: "large-failed-row",
+          createdAt: 1,
+          text: "x".repeat(98304),
+          omittedAttachments: [],
+        },
+      ],
+    ),
+  ).toThrow(
+    /Exhausted human queue rows.*large-failed-row.*delete obsolete failed rows/,
+  );
+});

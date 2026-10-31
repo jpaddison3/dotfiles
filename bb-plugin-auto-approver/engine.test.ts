@@ -851,7 +851,7 @@ it("marks native execution settings unknown in the production inference envelope
   expect(input.executionContext?.nativeExecutionSettings).toBe("unavailable");
 });
 
-it("recovers transient SDK errors before and after inference without applying the old decision", async () => {
+it("recovers before inference but stops retrying an expensive selective validation failure", async () => {
   const s = setup();
   s.sdkHarness.stub("threads.queuedMessages.list", async () => {
     throw Object.assign(new Error("Service unavailable"), { status: 503 });
@@ -864,9 +864,15 @@ it("recovers transient SDK errors before and after inference without applying th
     throw Object.assign(new Error("Service unavailable"), { status: 503 });
   });
   await s.engine.scan("thr_test");
-  expect(s.store.get("int_test")?.state).toBe("pending-review");
+  expect(s.store.get("int_test")?.state).toBe("failed");
+  expect(s.store.get("int_test")?.rationale).toContain(
+    "explicit retry required",
+  );
+  for (let i = 0; i < 5; i++) await s.engine.scan("thr_test");
+  expect(s.infer).toHaveBeenCalledTimes(1);
   expect(s.resolve).not.toHaveBeenCalled();
   s.sdkHarness.stub("threads.interactions.get", async () => interaction());
+  s.rows.delete("int_test"); // Explicit retry clears a terminal row via the CLI.
   await s.engine.scan("thr_test");
   expect(s.resolve).toHaveBeenCalledTimes(1);
   expect(s.infer).toHaveBeenCalledTimes(2);
@@ -884,5 +890,20 @@ it("keeps reviewer transport failures terminal until explicit retry", async () =
   await s.engine.scan("thr_test");
   expect(s.store.get("int_test")?.state).toBe("failed");
   expect(s.infer).toHaveBeenCalledTimes(1);
+  expect(s.resolve).not.toHaveBeenCalled();
+});
+
+it("handles cyclic SDK error causes without leaving a recovering review", async () => {
+  const s = setup();
+  const a = new Error("a") as Error & { cause?: unknown };
+  const b = new Error("b") as Error & { cause?: unknown };
+  a.cause = b;
+  b.cause = a;
+  s.sdkHarness.stub("threads.queuedMessages.list", async () => {
+    throw a;
+  });
+  await s.engine.scan("thr_test");
+  expect(s.store.get("int_test")?.state).toBe("failed");
+  expect(s.infer).not.toHaveBeenCalled();
   expect(s.resolve).not.toHaveBeenCalled();
 });
