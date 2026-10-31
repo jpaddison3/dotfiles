@@ -12,27 +12,45 @@ export default function plugin(bb: BbPluginApi) {
     "CREATE TABLE reviews (id TEXT PRIMARY KEY, threadId TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL, rationale TEXT NOT NULL, updatedAt INTEGER NOT NULL)",
     "CREATE INDEX reviews_thread ON reviews(threadId, updatedAt)",
   ]);
-  const decode = (row: { value: string } | undefined): Config | undefined => {
+  const warnedInvalid = new Set<string>();
+  const decode = (
+    row: { threadId: string; value: string } | undefined,
+  ): Config | undefined => {
     if (!row) return undefined;
     try {
-      return parseConfig(JSON.parse(row.value));
+      const config = parseConfig(JSON.parse(row.value));
+      if (config.threadId !== row.threadId)
+        throw new Error("Stored opt-in thread mismatch");
+      warnedInvalid.delete(row.threadId);
+      return config;
     } catch {
-      bb.log.warn(
-        "Invalid stored opt-in ignored; re-enable this thread to replace it.",
-      );
+      if (!warnedInvalid.has(row.threadId)) {
+        warnedInvalid.add(row.threadId);
+        bb.log.warn(
+          `Invalid stored opt-in for ${row.threadId} ignored; re-enable that thread to replace it.`,
+        );
+      }
       return undefined;
     }
   };
+  const forget = (threadId: string) => {
+    db.prepare("DELETE FROM configs WHERE threadId = ?").run(threadId);
+    warnedInvalid.delete(threadId);
+  };
   const store: Store = {
+    forget,
     config(threadId) {
       const row = db
-        .prepare("SELECT value FROM configs WHERE threadId = ?")
-        .get(threadId) as { value: string } | undefined;
+        .prepare("SELECT threadId, value FROM configs WHERE threadId = ?")
+        .get(threadId) as { threadId: string; value: string } | undefined;
       return decode(row);
     },
     configs() {
       return (
-        db.prepare("SELECT value FROM configs").all() as { value: string }[]
+        db.prepare("SELECT threadId, value FROM configs").all() as {
+          threadId: string;
+          value: string;
+        }[]
       )
         .map(decode)
         .filter((config): config is Config => !!config);
@@ -49,15 +67,28 @@ export default function plugin(bb: BbPluginApi) {
   };
   const engine = new Engine(bb.sdk, store, (message) => bb.log.info(message));
   bb.onDispose(() => engine.dispose());
+  bb.agents.configure((context) => {
+    if (
+      context.provider.id !== "acp-opencode" ||
+      !store.config(context.thread.id)
+    )
+      return { tools: [], skills: [] };
+    return {
+      tools: [],
+      skills: [],
+      instructions:
+        "Local approval review is enabled for this thread. BB's ACP bridge may omit the per-command working directory. For proposed POSIX shell operations intended for automatic review, establish the actual intended directory in the command itself: begin with builtin cd -- '/absolute/intended/directory' && followed by the complete operation. Choose the directory from the real task context, never guess or copy a human-requested path without checking your intended target. This exposes the directory for review; it does not grant authorization. Preserve the user's restrictions and manual-only decisions. Do not repackage a pending operation to bypass manual review. If a literal prefix is unsuitable, leave the request for manual approval.",
+    };
+  });
   bb.events.on("interaction.pending", ({ interaction }) =>
     engine.scan(interaction.threadId),
   );
-  for (const event of [
-    "thread.archived",
-    "thread.deleted",
-    "thread.failed",
-    "thread.idle",
-  ] as const)
+  for (const event of ["thread.archived", "thread.deleted"] as const)
+    bb.events.on(event, ({ thread }) => {
+      engine.cancel(thread.id);
+      forget(thread.id);
+    });
+  for (const event of ["thread.failed", "thread.idle"] as const)
     bb.events.on(event, ({ thread }) => engine.cancel(thread.id));
   bb.background.service("recover-pending", {
     async start(signal) {
@@ -65,7 +96,7 @@ export default function plugin(bb: BbPluginApi) {
         while (!signal.aborted) {
           for (const config of store.configs()) {
             if (signal.aborted) break;
-            await engine.scan(config.threadId);
+            void engine.scan(config.threadId);
           }
           await delay(5000, undefined, { signal });
         }
@@ -119,6 +150,8 @@ export default function plugin(bb: BbPluginApi) {
             const thread = await bb.sdk.threads.get({ threadId });
             if (thread.providerId !== "acp-opencode")
               throw new Error("Only acp-opencode threads are supported");
+            if (thread.archivedAt || thread.deletedAt)
+              throw new Error("Unarchive this thread before enabling review");
             const config = parseConfig({
               threadId,
               reviewer: input.options.reviewer,
@@ -133,7 +166,7 @@ export default function plugin(bb: BbPluginApi) {
             ).run(threadId, JSON.stringify(config));
             return json({
               ...config,
-              note: "Use accept-edits in the BB permission picker, or pass --permission-mode accept-edits on your next bb thread tell. Other modes are left untouched and will not be reviewed. Existing terminal decisions require retry; approval intents cannot be retried.",
+              note: "Use accept-edits in the BB permission picker, or pass --permission-mode accept-edits on your next bb thread tell. Other modes are left untouched and will not be reviewed. The pending operation must provide its actual cwd or begin with builtin cd -- '/absolute/intended/directory' &&. Opted-in OpenCode agents receive formatting guidance on subsequent configuration passes. Existing terminal decisions require retry; approval intents cannot be retried.",
             });
           },
         }),

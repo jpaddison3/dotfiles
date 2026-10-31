@@ -5,7 +5,10 @@ import {
   readContext,
   contextChanged,
   AwaitingInputError,
+  AUTHORITY_TYPES,
+  hasQueuedHumanInput,
 } from "./context.js";
+import { MissingOperationContextError } from "./operation.js";
 import { review } from "./reviewer.js";
 import type { Config, Decision, Interaction, ReviewInput } from "./types.js";
 export type Record = {
@@ -21,10 +24,38 @@ export interface Store {
   configs(): Config[];
   get(id: string): Record | undefined;
   put(record: Record): void;
+  forget(threadId: string): void;
+}
+const RECOVERABLE_STATES = new Set([
+  "reviewing",
+  "waiting-input",
+  "pending-review",
+]);
+type Thread = Awaited<ReturnType<PluginBbSdk["threads"]["get"]>>;
+function isActiveOpenCode(thread: Thread): boolean {
+  return (
+    thread.providerId === "acp-opencode" &&
+    !thread.archivedAt &&
+    !thread.deletedAt &&
+    !["idle", "error", "stopping"].includes(thread.status)
+  );
 }
 export class Engine {
   private active = new Map<string, AbortController>();
   private stopped = false;
+  private pending: string[] = [];
+  private jobs = new Map<
+    string,
+    { promise: Promise<void>; resolve: () => void; controller: AbortController }
+  >();
+  private waits = new Map<
+    string,
+    {
+      fingerprint: string;
+      threadId: string;
+      authoritySeq?: number;
+    }
+  >();
   constructor(
     private sdk: PluginBbSdk,
     private store: Store,
@@ -36,34 +67,95 @@ export class Engine {
     ) => Promise<Decision> = review,
   ) {}
   cancel(threadId: string) {
-    this.active.get(threadId)?.abort();
+    this.jobs.get(threadId)?.controller.abort();
+    for (const [id, wait] of this.waits)
+      if (wait.threadId === threadId) this.waits.delete(id);
+    if (!this.active.has(threadId)) {
+      const job = this.jobs.get(threadId);
+      this.jobs.delete(threadId);
+      this.pending = this.pending.filter((id) => id !== threadId);
+      job?.resolve();
+    }
   }
   dispose() {
     this.stopped = true;
-    for (const controller of this.active.values()) controller.abort();
+    for (const id of [...this.jobs.keys()]) this.cancel(id);
   }
-  async scan(threadId: string) {
-    if (this.stopped || this.active.has(threadId) || this.active.size >= 2)
-      return;
-    const controller = new AbortController();
-    this.active.set(threadId, controller);
+  scan(threadId: string): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    const existing = this.jobs.get(threadId);
+    if (existing) return existing.promise;
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    this.jobs.set(threadId, {
+      promise,
+      resolve,
+      controller: new AbortController(),
+    });
+    this.pending.push(threadId);
+    this.drain();
+    return promise;
+  }
+  private drain() {
+    while (!this.stopped && this.active.size < 2 && this.pending.length) {
+      const threadId = this.pending.shift()!;
+      const job = this.jobs.get(threadId);
+      if (!job) continue;
+      this.active.set(threadId, job.controller);
+      const finish = () => {
+        this.active.delete(threadId);
+        this.jobs.delete(threadId);
+        job.resolve();
+        this.drain();
+      };
+      void this.run(threadId, job.controller).then(finish, finish);
+    }
+  }
+  private async run(threadId: string, controller: AbortController) {
     try {
       if (!this.store.config(threadId)) return;
+      const thread = await this.sdk.threads.get({
+        threadId,
+        signal: controller.signal,
+      });
+      if (thread.archivedAt || thread.deletedAt) {
+        this.store.forget(threadId);
+        return;
+      }
+      if (!isActiveOpenCode(thread)) return;
       const items = await this.sdk.threads.interactions.list({
         threadId,
         signal: controller.signal,
       });
       for (const interaction of items) {
         if (controller.signal.aborted || this.stopped) break;
+        const prior = this.store.get(interaction.id);
+        if (
+          !approval(interaction) ||
+          (prior && !RECOVERABLE_STATES.has(prior.state))
+        )
+          continue;
+        // One operation per job keeps a thread's parallel approval batch from
+        // occupying a reviewer slot indefinitely. The sweep schedules the rest.
         await this.process(interaction, controller.signal);
+        break;
       }
     } catch (error) {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted && !this.stopped) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "status" in error &&
+          error.status === 404
+        )
+          this.store.forget(threadId);
         this.log(`Scan ${threadId}: ${String(error).slice(0, 300)}`);
-    } finally {
-      this.active.delete(threadId);
+      }
     }
   }
+
   private async process(interaction: Interaction, signal: AbortSignal) {
     const config = this.store.config(interaction.threadId);
     if (!config || !approval(interaction)) return;
@@ -72,7 +164,7 @@ export class Engine {
     // A waiting input is also recoverable once accepted/rejected. Other states
     // are terminal until an explicit retry. An approval intent
     // is terminal even if its response was lost; never blindly replay a resolve.
-    if (prior && !["reviewing", "waiting-input"].includes(prior.state)) return;
+    if (prior && !RECOVERABLE_STATES.has(prior.state)) return;
     // Diagnostic identifier for the reviewed operation/config, not a replay lock.
     const fingerprint = digest({ interaction, config });
     const save = (state: string, rationale: string) => {
@@ -95,13 +187,28 @@ export class Engine {
         threadId: interaction.threadId,
         signal,
       });
-      if (
-        thread.providerId !== "acp-opencode" ||
-        thread.archivedAt ||
-        thread.deletedAt ||
-        ["idle", "error", "stopping"].includes(thread.status)
-      )
+      if (!isActiveOpenCode(thread))
         throw new Error("Thread is no longer an active OpenCode session");
+      const wait = this.waits.get(interaction.id);
+      if (
+        prior?.state === "waiting-input" &&
+        wait?.fingerprint === fingerprint
+      ) {
+        if (await hasQueuedHumanInput(this.sdk, interaction.threadId, signal))
+          return;
+        if (wait.authoritySeq !== undefined) {
+          const changed = await this.sdk.threads.events.list({
+            threadId: interaction.threadId,
+            types: AUTHORITY_TYPES,
+            afterSeq: String(wait.authoritySeq),
+            order: "asc",
+            limit: "1",
+            signal,
+          });
+          if (!changed.length) return;
+        }
+      }
+      this.waits.delete(interaction.id);
       const snapshot = await readContext(this.sdk, interaction, signal);
       save("reviewing", "Review started");
       const decision = await this.infer(config, snapshot.input, signal);
@@ -133,7 +240,7 @@ export class Engine {
       if (this.stopped) return;
       if (changed) {
         save(
-          changed === "input" ? "waiting-input" : "stale",
+          changed === "input" ? "waiting-input" : "pending-review",
           "New conversation context arrived during review",
         );
         return;
@@ -151,10 +258,7 @@ export class Engine {
         digest(latestConfig) !== digest(config) ||
         digest(latest) !== digest(interaction) ||
         !approval(latest) ||
-        latestThread.providerId !== "acp-opencode" ||
-        latestThread.archivedAt ||
-        latestThread.deletedAt ||
-        ["idle", "error", "stopping"].includes(latestThread.status)
+        !isActiveOpenCode(latestThread)
       ) {
         save(
           "stale",
@@ -178,11 +282,18 @@ export class Engine {
       if (!this.stopped) save("approved", decision.rationale);
     } catch (error) {
       if (this.stopped) return;
+
       if (signal.aborted) {
         if (this.store.get(interaction.id)?.state !== "approval-intent")
           save("stale", "Review canceled before approval");
         return;
       }
+      if (error instanceof AwaitingInputError)
+        this.waits.set(interaction.id, {
+          fingerprint,
+          threadId: interaction.threadId,
+          authoritySeq: error.authoritySeq,
+        });
       if (this.store.get(interaction.id)?.state === "approval-intent") {
         // Outcome may be unknown; preserve the intent so restart cannot replay it.
         this.log(
@@ -190,7 +301,11 @@ export class Engine {
         );
       } else
         save(
-          error instanceof AwaitingInputError ? "waiting-input" : "failed",
+          error instanceof AwaitingInputError
+            ? "waiting-input"
+            : error instanceof MissingOperationContextError
+              ? "abstained"
+              : "failed",
           String(error).slice(0, 600),
         );
     }

@@ -15,7 +15,13 @@ export type Config = {
 };
 export type Decision = { decision: "approve" | "abstain"; rationale: string };
 export type ReviewInput = {
-  userRequests: { seq: number; text: string }[];
+  currentRequestSeq?: number;
+  currentAgentRequest?: unknown;
+  executionContext?: {
+    cwd: string;
+    source: "provider" | "literal-command-prefix";
+  };
+  userRequests: { seq: number; text: string; omittedAttachments?: string[] }[];
   rejectedHumanRequests?: { seq: number; text: string }[];
   recentEvidence: unknown[];
   operation: unknown;

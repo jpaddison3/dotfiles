@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   createFakeSdk,
+  makeQueueEntry,
+  makePluginAgentConfigurationContext,
   makeThreadResponse,
   createFakePluginHost,
   experimental_scanPublicSdkOnly,
@@ -37,8 +39,12 @@ function setup(
   let enabled: Config | undefined = { ...config };
   let item = interaction();
   let history = events();
+  let queued: ReturnType<typeof makeQueueEntry>[] = [];
   const rows = new Map<string, Record>();
   const store: Store = {
+    forget: () => {
+      enabled = undefined;
+    },
     config: () => enabled,
     configs: () => (enabled ? [enabled] : []),
     get: (id) => rows.get(id),
@@ -61,6 +67,7 @@ function setup(
             status: "active",
           }),
         events: { list: async (args) => eventPage(history, args) },
+        queuedMessages: { list: async () => queued },
         interactions: {
           list: async () => [structuredClone(item)],
           get: async () => structuredClone(item),
@@ -84,6 +91,9 @@ function setup(
     },
     setHistory: (v: Event[]) => {
       history = v;
+    },
+    setQueue: (rows: ReturnType<typeof makeQueueEntry>[]) => {
+      queued = rows;
     },
     sdk,
     sdkHarness,
@@ -427,6 +437,7 @@ describe("review recovery regressions", () => {
               status: "active",
             }),
           events: { list: async (args) => eventPage(events(), args) },
+          queuedMessages: { list: async () => [] },
           interactions: {
             list: async () => [interaction()],
             get: async () => interaction(),
@@ -459,4 +470,321 @@ describe("review recovery regressions", () => {
       fetcher.mockRestore();
     }
   });
+});
+
+describe("cycle 3 safety and recovery", () => {
+  it("does not ask the model to guess a missing operation directory", async () => {
+    const s = setup();
+    const i = interaction();
+    if (i.payload.kind === "approval" && i.payload.subject.kind === "command") {
+      i.payload.subject.cwd = null;
+      i.payload.subject.command = "trash old-build";
+    }
+    s.setItem(i);
+    await s.engine.scan("thr_test");
+    expect(s.infer).not.toHaveBeenCalled();
+    expect(s.resolve).not.toHaveBeenCalled();
+    expect(s.store.get("int_test")?.state).toBe("abstained");
+  });
+  it("pauses a queued human message and resumes when it is removed", async () => {
+    const s = setup();
+    s.setQueue([
+      makeQueueEntry({
+        threadId: "thr_test",
+        initiator: "user",
+        senderThreadId: null,
+        sendAt: null,
+        waitingOn: { kind: "interaction" },
+      }),
+    ]);
+    await s.engine.scan("thr_test");
+    await s.engine.scan("thr_test");
+    expect(s.infer).not.toHaveBeenCalled();
+    expect(s.store.get("int_test")?.state).toBe("waiting-input");
+    expect(s.sdkHarness.callsTo("threads.events.list")).toHaveLength(0);
+    s.setQueue([]);
+    await s.engine.scan("thr_test");
+    expect(s.resolve).toHaveBeenCalledTimes(1);
+  });
+  it("checks the human queue again after inference", async () => {
+    let release!: (d: Decision) => void;
+    let start!: () => void;
+    const ready = new Promise<void>((r) => {
+      start = r;
+    });
+    const s = setup(() => {
+      start();
+      return new Promise<Decision>((r) => {
+        release = r;
+      });
+    });
+    const running = s.engine.scan("thr_test");
+    await ready;
+    s.setQueue([
+      makeQueueEntry({
+        threadId: "thr_test",
+        initiator: "user",
+        senderThreadId: null,
+        sendAt: null,
+      }),
+    ]);
+    release({ decision: "approve", rationale: "authorized" });
+    await running;
+    expect(s.resolve).not.toHaveBeenCalled();
+    expect(s.store.get("int_test")?.state).toBe("waiting-input");
+  });
+  it("automatically re-reviews changed evidence instead of making it terminal", async () => {
+    const s = setup();
+    let reads = 0;
+    s.sdkHarness.stub(
+      "threads.events.list",
+      async (args: Parameters<typeof s.sdk.threads.events.list>[0]) => {
+        if (
+          args.afterSeq &&
+          args.types?.includes("item/completed") &&
+          ++reads === 1
+        )
+          return [
+            {
+              seq: 3,
+              type: "item/completed",
+              data: {},
+              scope: { kind: "turn", turnId: "turn_test" },
+            },
+          ];
+        return eventPage(events(), args);
+      },
+    );
+    await s.engine.scan("thr_test");
+    expect(s.store.get("int_test")?.state).toBe("pending-review");
+    expect(s.resolve).not.toHaveBeenCalled();
+    await s.engine.scan("thr_test");
+    expect(s.resolve).toHaveBeenCalledTimes(1);
+    expect(s.infer).toHaveBeenCalledTimes(2);
+  });
+  it("uses only a short authority probe while an unchanged submission is pending", async () => {
+    const s = setup();
+    const steer = structuredClone(events()[0]);
+    steer.seq = 3;
+    if (steer.type === "client/turn/requested")
+      steer.data.requestId = "waiting";
+    s.setHistory([...events(), steer]);
+    await s.engine.scan("thr_test");
+    const before = s.sdkHarness.callsTo("threads.events.list").length;
+    await s.engine.scan("thr_test");
+    expect(s.sdkHarness.callsTo("threads.events.list").length - before).toBe(1);
+    expect(s.infer).not.toHaveBeenCalled();
+  });
+  it("removes opt-in for a thread that disappeared while the plugin was down", async () => {
+    const s = setup();
+    s.sdkHarness.stub("threads.get", async () => {
+      throw Object.assign(new Error("gone"), { status: 404 });
+    });
+    await s.engine.scan("thr_test");
+    expect(s.store.config("thr_test")).toBeUndefined();
+    expect(s.resolve).not.toHaveBeenCalled();
+  });
+  it("queues a third thread fairly and never exceeds two concurrent reviewers", async () => {
+    const rows = new Map<string, Record>();
+    const configs = new Map(
+      ["a", "b", "c"].map((threadId) => [threadId, { ...config, threadId }]),
+    );
+    const store: Store = {
+      config: (id) => configs.get(id),
+      configs: () => [...configs.values()],
+      get: (id) => rows.get(id),
+      put: (r) => {
+        rows.set(r.id, r);
+      },
+      forget: (id) => {
+        configs.delete(id);
+      },
+    };
+    const item = (threadId: string) => ({
+      ...interaction(),
+      id: "int_" + threadId,
+      threadId,
+    });
+    const { sdk } = createFakeSdk({
+      pluginId: "auto-approver",
+      overrides: {
+        threads: {
+          get: async ({ threadId }) =>
+            makeThreadResponse({
+              id: threadId,
+              providerId: "acp-opencode",
+              status: "active",
+            }),
+          events: { list: async (args) => eventPage(events(), args) },
+          queuedMessages: { list: async () => [] },
+          interactions: {
+            list: async ({ threadId }) => [item(threadId)],
+            get: async ({ threadId }) => item(threadId),
+            resolve: async ({ threadId }) => ({
+              ...item(threadId),
+              status: "resolved",
+            }),
+          },
+        },
+      },
+    });
+    const releases = new Map<string, (d: Decision) => void>();
+    let concurrent = 0,
+      maxConcurrent = 0;
+    const infer = vi.fn(async (c: Config) => {
+      concurrent++;
+      maxConcurrent = Math.max(maxConcurrent, concurrent);
+      const result = await new Promise<Decision>((r) => {
+        releases.set(c.threadId, r);
+      });
+      concurrent--;
+      return result;
+    });
+    const engine = new Engine(sdk, store, () => {}, infer);
+    const work = ["a", "b", "c"].map((id) => engine.scan(id));
+    await vi.waitFor(() => expect(infer).toHaveBeenCalledTimes(2));
+    releases.get("a")!({ decision: "approve", rationale: "authorized" });
+    await vi.waitFor(() => expect(infer).toHaveBeenCalledTimes(3));
+    releases.get("b")!({ decision: "approve", rationale: "authorized" });
+    releases.get("c")!({ decision: "approve", rationale: "authorized" });
+    await Promise.all(work);
+    expect(maxConcurrent).toBe(2);
+    expect([...rows.values()].map((r) => r.state)).toEqual([
+      "approved",
+      "approved",
+      "approved",
+    ]);
+  });
+  it("forgets archived/deleted opt-ins and warns about an invalid row once per thread", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "auto-approver",
+      sdk: {
+        threads: {
+          get: async () =>
+            makeThreadResponse({ id: "thr_test", providerId: "acp-opencode" }),
+        },
+      },
+    });
+    try {
+      await plugin(bb);
+      await harness.behavior.runCli(["enable", "thr_test"]);
+      await harness.behavior.emitThreadEvent("thread.archived", {
+        thread: makeThreadResponse({ id: "thr_test", archivedAt: 1 }),
+      });
+      expect(
+        JSON.parse((await harness.behavior.runCli(["status"])).stdout!).enabled,
+      ).toEqual([]);
+      const db = bb.storage.database();
+      db.prepare("INSERT INTO configs (threadId,value) VALUES (?,?)").run(
+        "thr_broken",
+        "{}",
+      );
+      await harness.behavior.runCli(["status"]);
+      await harness.behavior.runCli(["status"]);
+      const warnings = harness.logEntries.filter(
+        (e) => e.level === "warn" && e.message.includes("thr_broken"),
+      );
+      expect(warnings).toHaveLength(1);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+});
+
+it("provides directory-format guidance only to opted-in OpenCode threads", async () => {
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "auto-approver",
+    sdk: {
+      threads: {
+        get: async () =>
+          makeThreadResponse({ id: "thr_test", providerId: "acp-opencode" }),
+      },
+    },
+  });
+  try {
+    await plugin(bb);
+    const context = makePluginAgentConfigurationContext();
+    context.thread.id = "thr_test";
+    context.provider.id = "acp-opencode";
+    expect(
+      (await harness.behavior.resolveAgentConfiguration(context)).instructions,
+    ).toBeNull();
+    await harness.behavior.runCli(["enable", "thr_test"]);
+    expect(
+      (await harness.behavior.resolveAgentConfiguration(context)).instructions,
+    ).toContain("builtin cd");
+    context.provider.id = "codex";
+    expect(
+      (await harness.behavior.resolveAgentConfiguration(context)).instructions,
+    ).toBeNull();
+    context.provider.id = "acp-opencode";
+    await harness.behavior.runCli(["disable", "thr_test"]);
+    expect(
+      (await harness.behavior.resolveAgentConfiguration(context)).instructions,
+    ).toBeNull();
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+it("limits each thread job to one review and skips terminal pending records on the next sweep", async () => {
+  const s = setup();
+  const second = { ...interaction(), id: "second" };
+  s.sdkHarness.stub("threads.interactions.list", async () => [
+    interaction(),
+    second,
+  ]);
+  s.sdkHarness.stub(
+    "threads.interactions.get",
+    async ({ interactionId }: { interactionId: string }) =>
+      interactionId === "second" ? second : interaction(),
+  );
+  await s.engine.scan("thr_test");
+  expect(s.infer).toHaveBeenCalledTimes(1);
+  expect(s.rows.get("int_test")?.state).toBe("approved");
+  expect(s.rows.has("second")).toBe(false);
+  await s.engine.scan("thr_test");
+  expect(s.infer).toHaveBeenCalledTimes(2);
+  expect(s.rows.get("second")?.state).toBe("approved");
+});
+
+it("cancels an unstarted queued job without reading that thread", async () => {
+  const releases = new Map<string, () => void>();
+  const started: string[] = [];
+  const { sdk } = createFakeSdk({
+    pluginId: "auto-approver",
+    overrides: {
+      threads: {
+        get: async ({ threadId }) => {
+          started.push(threadId);
+          await new Promise<void>((r) => {
+            releases.set(threadId, r);
+          });
+          return makeThreadResponse({
+            id: threadId,
+            providerId: "acp-opencode",
+            status: "idle",
+          });
+        },
+      },
+    },
+  });
+  const store: Store = {
+    config: (id) => ({ ...config, threadId: id }),
+    configs: () => [],
+    get: () => undefined,
+    put: () => {},
+    forget: () => {},
+  };
+  const engine = new Engine(sdk, store, () => {});
+  const first = engine.scan("a"),
+    second = engine.scan("b"),
+    third = engine.scan("c");
+  await vi.waitFor(() => expect(started).toEqual(["a", "b"]));
+  engine.cancel("c");
+  await third;
+  releases.get("a")!();
+  releases.get("b")!();
+  await Promise.all([first, second]);
+  expect(started).toEqual(["a", "b"]);
 });

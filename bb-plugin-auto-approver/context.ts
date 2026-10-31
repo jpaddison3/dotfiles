@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PluginBbSdk } from "@get-bb/plugin-sdk";
+import { commandContext } from "./operation.js";
 import type { Interaction, Event, ReviewInput } from "./types.js";
 export const digest = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -28,7 +29,28 @@ export const AUTHORITY_TYPES = [
   "client/turn/rejected",
 ] as const;
 export const EVIDENCE_TYPES = ["item/completed", "turn/plan/updated"] as const;
-export class AwaitingInputError extends Error {}
+export class AwaitingInputError extends Error {
+  constructor(
+    message: string,
+    readonly authoritySeq?: number,
+  ) {
+    super(message);
+  }
+}
+export async function hasQueuedHumanInput(
+  sdk: PluginBbSdk,
+  threadId: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const rows = await sdk.threads.queuedMessages.list({ threadId, signal });
+  return rows.some(
+    (row) =>
+      row.initiator === "user" &&
+      row.senderThreadId === null &&
+      (row.sendAt === null || row.sendAt <= Date.now()),
+  );
+}
+export const MAX_CONTEXT_BYTES = 96 * 1024;
 export type ContextSnapshot = {
   input: ReviewInput;
   authoritySeq: number;
@@ -102,7 +124,11 @@ export function buildContext(
   const currentRequest = requests.find(
     (e) => e.data.requestId === current.data.clientRequestId,
   );
-  if (currentRequest?.data.execution.permissionMode !== "accept-edits")
+  if (!currentRequest)
+    throw new Error(
+      "Current turn submission is missing from authorization history",
+    );
+  if (currentRequest.data.execution.permissionMode !== "accept-edits")
     throw new Error("Permission turn must use accept-edits");
   let sourceRequest = currentRequest;
   const retryChain = new Set<string>();
@@ -142,10 +168,14 @@ export function buildContext(
     e: Extract<Event, { type: "client/turn/requested" }>,
   ) => {
     const visible = e.data.input.filter((block) => !hidden(block));
-    if (visible.some((block) => block.type !== "text"))
-      throw new Error("User request includes unsupported attachments");
+    const attachments = visible
+      .filter((block) => block.type !== "text")
+      .map((block) => block.type);
+    if (e.seq === sourceRequest.seq && attachments.length)
+      throw new Error("Current user request includes unsupported attachments");
     return {
       seq: e.seq,
+      ...(attachments.length ? { omittedAttachments: attachments } : {}),
       text: visible
         .filter((b) => b.type === "text")
         .map((b) => b.text)
@@ -190,12 +220,26 @@ export function buildContext(
     ].sort((a, b) => a.seq - b.seq),
   );
   const input = {
+    currentRequestSeq: sourceRequest.seq,
+    ...(sourceRequest.data.initiator !== "user" ||
+    sourceRequest.data.senderThreadId !== null
+      ? {
+          currentAgentRequest: boundEvidence([
+            {
+              seq: sourceRequest.seq,
+              initiator: sourceRequest.data.initiator,
+              input: sourceRequest.data.input,
+            },
+          ])[0],
+        }
+      : {}),
+    executionContext: commandContext(interaction),
     userRequests,
     rejectedHumanRequests,
     recentEvidence,
     operation: interaction.payload,
   };
-  if (Buffer.byteLength(JSON.stringify(input)) > 96000)
+  if (Buffer.byteLength(JSON.stringify(input)) > MAX_CONTEXT_BYTES)
     throw new Error(
       "Context exceeds 96 KiB; leaving request pending without truncating human authority or operation",
     );
@@ -207,6 +251,10 @@ export async function readContext(
   interaction: Interaction,
   signal: AbortSignal,
 ): Promise<ContextSnapshot> {
+  if (await hasQueuedHumanInput(sdk, interaction.threadId, signal))
+    throw new AwaitingInputError(
+      "Human input is queued behind the current operation; resolve the pending card manually or remove/send the queued input",
+    );
   let events: Event[] = [];
   let beforeSeq: string | undefined;
   for (let page = 0; page < 10; page++) {
@@ -246,11 +294,18 @@ export async function readContext(
         limit: "12",
         signal,
       });
-      return {
-        input: buildContext(events, interaction, [...evidence].reverse()),
-        authoritySeq: Math.max(0, ...events.map((e) => e.seq)),
-        evidenceSeq: Math.max(0, ...evidence.map((e) => e.seq)),
-      };
+      const authoritySeq = Math.max(0, ...events.map((e) => e.seq));
+      try {
+        return {
+          input: buildContext(events, interaction, [...evidence].reverse()),
+          authoritySeq,
+          evidenceSeq: Math.max(0, ...evidence.map((e) => e.seq)),
+        };
+      } catch (error) {
+        if (error instanceof AwaitingInputError)
+          throw new AwaitingInputError(error.message, authoritySeq);
+        throw error;
+      }
     }
     beforeSeq = String(Math.min(...batch.map((e) => e.seq)));
   }
@@ -267,7 +322,7 @@ export async function contextChanged(
   snapshot: ContextSnapshot,
   signal: AbortSignal,
 ): Promise<"input" | "evidence" | null> {
-  const [authority, evidence] = await Promise.all([
+  const [authority, evidence, queuedHuman] = await Promise.all([
     sdk.threads.events.list({
       threadId: interaction.threadId,
       types: AUTHORITY_TYPES,
@@ -284,6 +339,11 @@ export async function contextChanged(
       limit: "1",
       signal,
     }),
+    hasQueuedHumanInput(sdk, interaction.threadId, signal),
   ]);
-  return authority.length ? "input" : evidence.length ? "evidence" : null;
+  return queuedHuman || authority.length
+    ? "input"
+    : evidence.length
+      ? "evidence"
+      : null;
 }

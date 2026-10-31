@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createFakeSdk } from "@get-bb/plugin-sdk/testing";
+import { createFakeSdk, makeQueueEntry } from "@get-bb/plugin-sdk/testing";
 import {
   buildContext,
   readContext,
@@ -53,7 +53,10 @@ function sdkFor(history: () => Event[]) {
   return createFakeSdk({
     pluginId: "auto-approver",
     overrides: {
-      threads: { events: { list: async (args) => eventPage(history(), args) } },
+      threads: {
+        queuedMessages: { list: async () => [] },
+        events: { list: async (args) => eventPage(history(), args) },
+      },
     },
   });
 }
@@ -290,4 +293,74 @@ it("does not hide a newer human restriction behind acceptance of an older reques
       interaction(),
     ),
   ).toThrow(AwaitingInputError);
+});
+
+it("keeps old attachments as explicit placeholders while requiring a text-only current request", () => {
+  const h = events();
+  if (h[0].type === "client/turn/requested")
+    h[0].data.input.push({ type: "image", url: "https://example.com/old.png" });
+  const current = request(
+    3,
+    "new-task",
+    "Explain the parser without changing files.",
+  );
+  const input = buildContext(
+    [...h, current, accepted(4, "new-task")],
+    interaction(),
+  );
+  expect(input.userRequests[0]).toMatchObject({
+    omittedAttachments: ["image"],
+  });
+  expect(input.currentRequestSeq).toBe(3);
+});
+it("marks current scope and retains an agent turn driver beyond 12 completed tools", () => {
+  const agent = request(3, "agent-task", "Inspect the parser. Do not publish.");
+  if (agent.type === "client/turn/requested") {
+    agent.data.initiator = "agent";
+    agent.data.senderThreadId = "thr_other";
+  }
+  const input = buildContext(
+    [...events(), agent, accepted(4, "agent-task")],
+    interaction(),
+    Array.from({ length: 20 }, (_, i) => completed(i + 10)),
+  );
+  expect(input.currentRequestSeq).toBe(3);
+  expect(JSON.stringify(input.currentAgentRequest)).toContain("Do not publish");
+  expect(input.userRequests).toHaveLength(1);
+});
+it("uses the actual 96 KiB limit and names missing submission provenance correctly", () => {
+  const h = events();
+  if (h[0].type === "client/turn/requested")
+    h[0].data.input = [{ type: "text", text: "x".repeat(97000), mentions: [] }];
+  expect(() => buildContext(h, interaction())).not.toThrow();
+  expect(() => buildContext([accepted(1, "missing")], interaction())).toThrow(
+    "submission is missing",
+  );
+});
+it("pauses queued human input before querying authorization and ignores agent/future queues", async () => {
+  const { sdk, harness } = sdkFor(events);
+  const row = makeQueueEntry({
+    threadId: "thr_test",
+    initiator: "user",
+    senderThreadId: null,
+    sendAt: null,
+    waitingOn: { kind: "interaction" },
+  });
+  harness.stub("threads.queuedMessages.list", async () => [row]);
+  await expect(readContext(sdk, interaction(), signal())).rejects.toThrow(
+    "Human input is queued",
+  );
+  expect(harness.callsTo("threads.events.list")).toHaveLength(0);
+  harness.stub("threads.queuedMessages.list", async () => [
+    { ...row, sendAt: Date.now() + 60000 },
+  ]);
+  expect(
+    (await readContext(sdk, interaction(), signal())).input.userRequests,
+  ).toHaveLength(1);
+  harness.stub("threads.queuedMessages.list", async () => [
+    { ...row, initiator: "agent", senderThreadId: "thr_other" },
+  ]);
+  expect(
+    (await readContext(sdk, interaction(), signal())).input.userRequests,
+  ).toHaveLength(1);
 });
