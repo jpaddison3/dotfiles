@@ -1,0 +1,102 @@
+# Local OpenCode approval review for BB
+
+An opt-in, headless BB plugin that asks a local LM Studio model whether a pending OpenCode shell operation is authorized by the human's requests. It approves only that operation (`allow_once`, no permission grants). Uncertain answers and failures stay pending for a person. Default off; enabling one thread never enables its children or other threads.
+
+This is an experimental convenience, not an OS sandbox or a guarantee of authorization accuracy. It does not change Codex, Claude, or OpenCode's permission policy. A local model can make mistakes, including approving unauthorized commands or rejecting routine work. Start in observation mode.
+
+## Install
+
+Requires BB with Plugin SDK 0.6.79 or later in the 0.x SDK series, and LM Studio running on **the same machine as the BB server**. A BB server on another host cannot reach a model on the desktop via loopback. There are no runtime npm dependencies.
+
+From this directory:
+
+```sh
+npm ci --include=dev
+npm run typecheck
+npm test
+bb plugin build .
+bb plugin install . --yes
+```
+
+The installation is a path install: keep this directory at a stable location, such as the main dotfiles checkout after merge. Run `bb plugin install /absolute/path/to/dotfiles/bb-plugin-auto-approver --yes` to move the installed source from a temporary worktree. Rebuild and `bb plugin reload auto-approver` after updates. Never leave an installation pointing to a deleted worktree.
+
+## Model and server setup
+
+Load a model that supports the OpenAI chat-completions API and JSON-schema responses in LM Studio. Enable LM Studio's local server, typically on port 1234. For the existing Qwen setup:
+
+```sh
+lms load qwen3-coder-next
+lms server start --port 1234
+curl http://127.0.0.1:1234/v1/models
+```
+
+The inference model is configurable and independent of the thread's model. `lmstudio/qwen3-coder-next` is normalized to LM Studio's `qwen3-coder-next` model ID. Other IDs pass through unchanged. Use the actual ID from `/v1/models`. Models needing API authentication are not supported by this version.
+
+Only HTTP loopback literals `127.0.0.1` and `[::1]` with a `/v1` path are accepted. DNS hostnames, remote endpoints, credentials in URLs, query strings, and HTTP redirects are refused. No BB AI service or cloud model is called. The request contains no tools. Keep LM Studio configured to serve the intended local model; the plugin cannot verify the internals of a server listening on loopback.
+
+## Enable and observe
+
+Set the OpenCode thread's permission mode to **accept-edits** in BB. Alternatively, start its next turn with `bb thread tell <thread-id> --permission-mode accept-edits 'Your request'`. The plugin explains this prerequisite and never silently switches a thread's mode or restarts it. `full` bypasses requests; other modes are not reviewed.
+
+```sh
+bb auto-approver enable <thread-id> --reviewer lmstudio/qwen3-coder-next --observe
+bb auto-approver status
+```
+
+**OpenCode V2 prerequisite:** BB's current accept-edits integration may still inject V1 permission keys. With OpenCode 2.0.20, live probes ran shell commands without emitting requests until the isolated workspace had explicit V2 `ask` rules. Check that a harmless shell command actually prompts before relying on review. In an OpenCode V2 workspace, the relevant `opencode.jsonc` setting is:
+
+```json
+{
+  "permissions": [{ "action": "shell", "resource": "*", "effect": "ask" }]
+}
+```
+
+This is an explicit workspace setup step, **not performed by this plugin**. Existing global, agent, and saved project permission rules may override it. Consult [OpenCode V2 permissions](https://opencode.ai/v2/docs/permissions). The plugin can only review requests OpenCode sends to BB; it cannot intercept operations OpenCode already allows.
+
+Observation mode records what would be approved and leaves the interaction untouched. Inspect `bb auto-approver status` and `bb plugin logs auto-approver -n 50`. Review records contain thread/interaction IDs, a fingerprint, state, concise rationale, and timestamp. The actual BB approval card is not modified; rationales are in the plugin's records and logs.
+
+After inspecting observations, enable automatic approval for that thread:
+
+```sh
+bb auto-approver enable <thread-id> --reviewer lmstudio/qwen3-coder-next
+bb auto-approver retry <thread-id> <pending-interaction-id>
+```
+
+Changing settings does not replay a terminal decision. `retry` explicitly re-evaluates one still-pending abstained, failed, observed, or stale review. It never retries a recorded approval attempt. New requests are reviewed automatically. Optional `--endpoint http://127.0.0.1:1234/v1` and `--timeout-ms 45000` configure that thread only. The timeout range is 1,000–120,000 milliseconds.
+
+```sh
+bb auto-approver disable <thread-id>
+bb plugin disable auto-approver
+```
+
+The first command removes one opt-in and cancels its inference. The second unloads the plugin. No request is denied automatically; pending cards remain available for manual resolution.
+
+## Behavior and limitations
+
+- Only `acp-opencode` provider approval requests with a nonempty shell command and an `allow_once` option are reviewed. File-change requests without diffs, generic tools without arguments, questions, plan approvals, and broader permission grants stay untouched.
+- Authority comes from accepted `client/turn/requested` events marked as human (`initiator: user`, no sender thread). Provider-generated user-message items, other agents, tools, and proposed commands cannot supply human authorization. The local reviewer sees evidence as JSON under a fixed system policy.
+- Context includes recent human requests and up to 60 recent evidence events. It scans up to 1,000 events, stopping at 12 human requests or the beginning of the thread, with a 96 KiB inference envelope limit. Missing turn acceptance, nontext human attachments, oversized context, malformed replies, and truncated replies leave the card pending. Ambient instructions in files or system prompts are not read independently; put approval-relevant restrictions in the thread. Old restrictions outside this bounded window may be missed.
+- No command allowlist drives authorization. The model judges individual operations, including shell composition, against the human's task. Prompt injection defenses are model instructions and provenance separation, not a security proof. A model may mistake untrusted evidence for instructions.
+- A second read after inference checks the interaction, context, thread state, and configuration. Changed input, manual resolution, cancellation, expiration, archiving, or disabling prevents application of an old result. Core arbitrates the final resolve by pending interaction ID; the SDK does not provide a transaction spanning thread context and resolution, so a concurrent steer can still race the last context read.
+- Two threads at most are reviewed concurrently; each thread has one worker. Duplicate events coalesce. A five-second sweep recovers pending requests for opted-in threads after restart. Interrupted **inference** is recoverable. Terminal failures require `retry`; they are not hammered every five seconds.
+- Before resolving, the plugin durably writes `approval-intent`. If a crash or network error hides the outcome, it never replays that resolve. Inspect the interaction manually; a genuinely unperformed ambiguous approval remains manual. This favors avoiding repeated approval over automatic recovery from every crash.
+- Configurations and one latest review record per interaction live in BB's plugin SQLite database. Full prompts are not persisted by this plugin, but model rationales can quote local details, and LM Studio may log requests. BB plugins are full-trust code. `status` returns the 50 most recent reviews; logs rotate under BB. The SQLite record history is retained until plugin removal.
+
+## Troubleshooting
+
+If no review appears, check that the exact thread ID is enabled, the provider is `acp-opencode`, the current accepted turn uses accept-edits, and BB has a pending **shell approval**. Verify the OpenCode V2 rules above. A request from an unsupported tool is deliberately left manual.
+
+For `failed`, inspect its rationale and the plugin logs. Confirm the reviewer is loaded and `/v1/models` responds on the BB server machine. Connection errors, timeouts, malformed model output, and insufficient context never cause automatic denial or approval. Fix the cause and explicitly retry the pending interaction.
+
+For `stale`, read the latest request and decide whether to retry. For `observed`, turn off observation with `enable` and then retry. For `approval-intent`, inspect BB's interaction state; resolve manually if still pending. Do not delete the database to force a replay.
+
+## Verification and evaluation
+
+```sh
+npm run typecheck
+npm test
+bb plugin build .
+bun evaluate.ts /absolute/path/to/evaluation.json
+```
+
+The evaluation script needs Bun and an active local model; `REVIEWER_MODEL` selects another LM Studio model. It sends proposed operations as text and never executes them. Unit and SDK-harness checks cover one-shot resolution, duplicate events, cancellation, manual resolution, changed input/configuration, observation mode, missing context, restart behavior, invalid stored configuration, malformed replies, redirects, response limits, and actual HTTP timeouts. See [EVALUATION.md](EVALUATION.md) for observed model mistakes and live acceptance results.
