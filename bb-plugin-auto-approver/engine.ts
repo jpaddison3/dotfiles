@@ -1,3 +1,7 @@
+import {
+  requireAutomaticReview,
+  ManualApprovalRequiredError,
+} from "./authorization.js";
 import type { PluginBbSdk } from "@get-bb/plugin-sdk";
 import {
   approval,
@@ -251,6 +255,7 @@ export class Engine {
       }
       this.waits.delete(interaction.id);
       const snapshot = await readContext(this.sdk, interaction, signal);
+      requireAutomaticReview(snapshot.input);
       save("reviewing", "Review started");
       readingSdk = false;
       const decision = await this.infer(config, snapshot.input, signal);
@@ -350,7 +355,8 @@ export class Engine {
             ? "pending-review"
             : error instanceof AwaitingInputError
               ? "waiting-input"
-              : error instanceof MissingOperationContextError
+              : error instanceof MissingOperationContextError ||
+                  error instanceof ManualApprovalRequiredError
                 ? "abstained"
                 : "failed",
           inferenceCompleted

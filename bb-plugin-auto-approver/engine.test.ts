@@ -354,7 +354,7 @@ describe("review recovery regressions", () => {
         _signal: AbortSignal,
       ): Promise<Decision> => ({
         decision: "abstain",
-        rationale: "New manual-only restriction",
+        rationale: "Need more context",
       }),
     );
     const s = setup(infer);
@@ -364,7 +364,7 @@ describe("review recovery regressions", () => {
     if (steer.type === "client/turn/requested") {
       steer.data.requestId = "steer";
       steer.data.input = [
-        { type: "text", text: "Wait for manual approval", mentions: [] },
+        { type: "text", text: "Please inspect the tests too", mentions: [] },
       ];
     }
     s.setHistory([...h, steer]);
@@ -380,7 +380,7 @@ describe("review recovery regressions", () => {
     await s.engine.scan("thr_test");
     expect(infer).toHaveBeenCalledTimes(1);
     expect(infer.mock.calls[0][1].userRequests.at(-1)?.text).toContain(
-      "manual approval",
+      "inspect the tests",
     );
     expect(s.store.get("int_test")?.state).toBe("abstained");
     expect(s.resolve).not.toHaveBeenCalled();
@@ -944,4 +944,38 @@ it("cannot apply an approval when exhausted human input appears during inference
   await s.engine.scan("thr_test");
   expect(infer).toHaveBeenCalledTimes(1);
   expect(s.resolve).not.toHaveBeenCalled();
+});
+
+it("keeps a reserved manual card decision outside model authority after accepted chat confirmation", async () => {
+  const s = setup();
+  const history = events();
+  if (history[0].type === "client/turn/requested")
+    history[0].data.input = [
+      {
+        type: "text",
+        text: "Propose this operation; I will approve manually on the approval card.",
+        mentions: [],
+      },
+    ];
+  const confirmation = structuredClone(history[0]);
+  confirmation.seq = 3;
+  if (confirmation.type === "client/turn/requested") {
+    confirmation.data.requestId = "confirmation";
+    confirmation.data.input = [
+      {
+        type: "text",
+        text: "This is my confirmation: run it now.",
+        mentions: [],
+      },
+    ];
+  }
+  const acceptedConfirmation = structuredClone(history[1]);
+  acceptedConfirmation.seq = 4;
+  if (acceptedConfirmation.type === "turn/input/accepted")
+    acceptedConfirmation.data.clientRequestId = "confirmation";
+  s.setHistory([...history, confirmation, acceptedConfirmation]);
+  await s.engine.scan("thr_test");
+  expect(s.infer).not.toHaveBeenCalled();
+  expect(s.resolve).not.toHaveBeenCalled();
+  expect(s.store.get("int_test")?.state).toBe("abstained");
 });

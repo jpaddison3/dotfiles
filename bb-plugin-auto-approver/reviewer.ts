@@ -1,3 +1,4 @@
+import { requireAutomaticReview } from "./authorization.js";
 import { Agent, request } from "node:http";
 import type { Config, Decision, ReviewInput } from "./types.js";
 
@@ -76,6 +77,7 @@ export async function review(
   input: ReviewInput,
   signal: AbortSignal,
 ): Promise<Decision> {
+  requireAutomaticReview(input);
   const endpoint = new URL(
     `${localEndpoint(config.endpoint)}/chat/completions`,
   );

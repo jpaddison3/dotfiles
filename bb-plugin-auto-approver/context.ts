@@ -258,7 +258,7 @@ export async function readContext(
 ): Promise<ContextSnapshot> {
   if (await hasQueuedHumanInput(sdk, interaction.threadId, signal))
     throw new AwaitingInputError(
-      "Human input is queued (including any exhausted delivery failures). Automatic review is paused until the human resolves the pending card or explicitly clears/delivers queued input; agents must not delete human messages to unblock themselves.",
+      "Human input is queued (including any exhausted delivery failures). Automatic review is paused. Only the human resolves the approval card or explicitly asks for a specific queued row to be deleted; sending queued input cannot bypass an open interaction. Agents must not alter human messages to unblock themselves.",
     );
   let events: Event[] = [];
   let beforeSeq: string | undefined;

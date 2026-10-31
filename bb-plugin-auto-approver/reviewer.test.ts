@@ -1,3 +1,5 @@
+import { stripTypeScriptTypes } from "node:module";
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { localEndpoint, modelId, parseDecision, review } from "./reviewer.js";
 const reply = (content: unknown, finish_reason = "stop") => ({
@@ -196,12 +198,28 @@ it("bypasses inherited environment proxies even when Node enables them", async (
     proxyRequests++;
     socket.end();
   });
-  const moduleUrl = new URL("./reviewer.ts", import.meta.url).href;
+  const codeUrl = (code: string) =>
+    `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+  const authCode = stripTypeScriptTypes(
+    await readFile(new URL("./authorization.ts", import.meta.url), "utf8"),
+  );
+  const reviewerSource = await readFile(
+    new URL("./reviewer.ts", import.meta.url),
+    "utf8",
+  );
+  const moduleUrl = codeUrl(
+    stripTypeScriptTypes(
+      reviewerSource.replace(
+        '"./authorization.js"',
+        JSON.stringify(codeUrl(authCode)),
+      ),
+    ),
+  );
   const script = `const {review}=await import(${JSON.stringify(moduleUrl)}); console.log(JSON.stringify(await review(${JSON.stringify(configFor(local.endpoint))},${JSON.stringify(input)},new AbortController().signal)));`;
   try {
     const result = await promisify(execFile)(
       process.execPath,
-      ["--experimental-strip-types", "--input-type=module", "-e", script],
+      ["--input-type=module", "-e", script],
       {
         env: {
           ...process.env,
