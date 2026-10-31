@@ -7,8 +7,15 @@ import {
 } from "@get-bb/plugin-sdk/testing";
 import { Engine, type Store, type Record } from "./engine.js";
 import { approval, buildContext } from "./context.js";
-import type { Config, Interaction, Event, Decision } from "./types.js";
+import type {
+  Config,
+  Interaction,
+  Event,
+  Decision,
+  ReviewInput,
+} from "./types.js";
 import plugin from "./server.js";
+import { interaction, events, eventPage } from "./test-fixtures.js";
 const config: Config = {
   threadId: "thr_test",
   reviewer: "lmstudio/qwen3-coder-next",
@@ -17,58 +24,12 @@ const config: Config = {
   timeoutMs: 1000,
   revision: "one",
 };
-function interaction(): Interaction {
-  return {
-    id: "int_test",
-    threadId: "thr_test",
-    turnId: "turn_test",
-    providerId: "acp-opencode",
-    providerThreadId: "session",
-    providerRequestId: "req",
-    createdAt: 1,
-    status: "pending",
-    statusReason: null,
-    resolvedAt: null,
-    resolution: null,
-    payload: {
-      kind: "approval",
-      reason: null,
-      availableDecisions: ["allow_once", "deny"],
-      subject: {
-        kind: "command",
-        command: "npm test",
-        cwd: "/work",
-        itemId: "tool1",
-        sessionGrant: null,
-        actions: [],
-      },
-    },
-  };
-}
-function events(): Event[] {
-  return [
-    {
-      seq: 1,
-      type: "client/turn/requested",
-      data: {
-        requestId: "creq1",
-        initiator: "user",
-        senderThreadId: null,
-        execution: { permissionMode: "accept-edits" },
-        input: [{ type: "text", text: "Fix the parser and run tests." }],
-      },
-      scope: { kind: "thread" },
-    },
-    {
-      seq: 2,
-      type: "turn/input/accepted",
-      data: { clientRequestId: "creq1" },
-      scope: { kind: "turn", turnId: "turn_test" },
-    },
-  ] as Event[];
-}
 function setup(
-  infer = vi.fn(async (): Promise<Decision> => ({
+  infer: (
+    config: Config,
+    input: import("./types.js").ReviewInput,
+    signal: AbortSignal,
+  ) => Promise<Decision> = vi.fn(async (): Promise<Decision> => ({
     decision: "approve",
     rationale: "Tests are authorized.",
   })),
@@ -89,7 +50,7 @@ function setup(
     item = { ...item, status: "resolved" };
     return item;
   });
-  const { sdk } = createFakeSdk({
+  const { sdk, harness: sdkHarness } = createFakeSdk({
     pluginId: "auto-approver",
     overrides: {
       threads: {
@@ -99,7 +60,7 @@ function setup(
             providerId: "acp-opencode",
             status: "active",
           }),
-        events: { list: async () => [...history].reverse() },
+        events: { list: async (args) => eventPage(history, args) },
         interactions: {
           list: async () => [structuredClone(item)],
           get: async () => structuredClone(item),
@@ -125,6 +86,7 @@ function setup(
       history = v;
     },
     sdk,
+    sdkHarness,
   };
 }
 
@@ -150,7 +112,7 @@ describe("authorization lifecycle", () => {
   it("records observation and abstention without resolution", async () => {
     for (const abstain of [false, true]) {
       const s = setup(
-        vi.fn(async () => ({
+        vi.fn(async (): Promise<Decision> => ({
           decision: abstain ? "abstain" : "approve",
           rationale: "Decision reason",
         })),
@@ -207,11 +169,15 @@ describe("authorization lifecycle", () => {
     if (change === "config") s.setConfig({ ...config, revision: "two" });
     if (change === "context") {
       const h = events();
-      if (h[0].type === "client/turn/requested")
-        h[0].data.input = [
-          { type: "text", text: "Stop, do not run tests.", mentions: [] },
+      const steer = structuredClone(h[0]);
+      steer.seq = 3;
+      if (steer.type === "client/turn/requested") {
+        steer.data.requestId = "steer";
+        steer.data.input = [
+          { type: "text", text: "Stop. Do not run tests.", mentions: [] },
         ];
-      s.setHistory(h);
+      }
+      s.setHistory([...h, steer]);
     }
     if (change === "dispose") s.engine.dispose();
     finish({ decision: "approve", rationale: "Authorized" });
@@ -365,5 +331,132 @@ describe("real plugin harness", () => {
     const report = await experimental_scanPublicSdkOnly(import.meta.dirname);
     expect(report.violations).toEqual([]);
     expect(report.privateDependencies).toEqual([]);
+  });
+});
+
+describe("review recovery regressions", () => {
+  it("automatically resumes after an unaccepted steer settles without terminal failure", async () => {
+    const infer = vi.fn(
+      async (
+        _config: Config,
+        _input: import("./types.js").ReviewInput,
+        _signal: AbortSignal,
+      ): Promise<Decision> => ({
+        decision: "abstain",
+        rationale: "New manual-only restriction",
+      }),
+    );
+    const s = setup(infer);
+    const h = events();
+    const steer = structuredClone(h[0]);
+    steer.seq = 3;
+    if (steer.type === "client/turn/requested") {
+      steer.data.requestId = "steer";
+      steer.data.input = [
+        { type: "text", text: "Wait for manual approval", mentions: [] },
+      ];
+    }
+    s.setHistory([...h, steer]);
+    await s.engine.scan("thr_test");
+    await s.engine.scan("thr_test");
+    expect(infer).not.toHaveBeenCalled();
+    expect(s.store.get("int_test")?.state).toBe("waiting-input");
+    const acceptance = structuredClone(h[1]);
+    acceptance.seq = 4;
+    if (acceptance.type === "turn/input/accepted")
+      acceptance.data.clientRequestId = "steer";
+    s.setHistory([...h, steer, acceptance]);
+    await s.engine.scan("thr_test");
+    expect(infer).toHaveBeenCalledTimes(1);
+    expect(infer.mock.calls[0][1].userRequests.at(-1)?.text).toContain(
+      "manual approval",
+    );
+    expect(s.store.get("int_test")?.state).toBe("abstained");
+    expect(s.resolve).not.toHaveBeenCalled();
+  });
+  it("contains a transient configuration read failure and can review the next event", async () => {
+    const s = setup();
+    const spy = vi.spyOn(s.store, "config").mockImplementationOnce(() => {
+      throw new Error("temporary storage issue");
+    });
+    await expect(s.engine.scan("thr_test")).resolves.toBeUndefined();
+    await s.engine.scan("thr_test");
+    expect(s.resolve).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+  it("marks a final context-read failure stale", async () => {
+    const s = setup();
+    const list = s.sdk.threads.events.list;
+    s.sdkHarness.stub(
+      "threads.events.list",
+      (args: Parameters<typeof list>[0]) => {
+        if (args.afterSeq) throw new Error("recheck unavailable");
+        return Promise.resolve(eventPage(events(), args));
+      },
+    );
+    await s.engine.scan("thr_test");
+    expect(s.store.get("int_test")?.state).toBe("stale");
+    expect(s.resolve).not.toHaveBeenCalled();
+  });
+  it("continues reviewing after the recovery service crashes and restarts", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify({
+                  decision: "approve",
+                  rationale: "Authorized tests",
+                }),
+              },
+            },
+          ],
+        }),
+      ),
+    );
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "auto-approver",
+      sdk: {
+        threads: {
+          get: async () =>
+            makeThreadResponse({
+              id: "thr_test",
+              providerId: "acp-opencode",
+              status: "active",
+            }),
+          events: { list: async (args) => eventPage(events(), args) },
+          interactions: {
+            list: async () => [interaction()],
+            get: async () => interaction(),
+          },
+        },
+      },
+    });
+    try {
+      await plugin(bb);
+      await harness.behavior.runCli(["enable", "thr_test", "--observe"]);
+      const db = bb.storage.database();
+      const prepare = vi.spyOn(db, "prepare").mockImplementationOnce(() => {
+        throw new Error("transient database failure");
+      });
+      const failed = harness.behavior.runService("recover-pending");
+      await expect(failed.done).rejects.toThrow("transient database failure");
+      prepare.mockRestore();
+      failed.controller.abort();
+      const restarted = harness.behavior.runService("recover-pending");
+      await vi.waitFor(async () => {
+        const status = JSON.parse(
+          (await harness.behavior.runCli(["status"])).stdout!,
+        );
+        expect(status.reviews[0]?.state).toBe("observed");
+      });
+      restarted.controller.abort();
+      await restarted.done;
+    } finally {
+      await harness.lifecycle.dispose();
+      fetcher.mockRestore();
+    }
   });
 });

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { Engine, type Record, type Store } from "./engine.js";
-import { localEndpoint, modelId } from "./reviewer.js";
 import type { Config } from "./types.js";
 import { parseConfig } from "./config.js";
 
@@ -64,16 +63,17 @@ export default function plugin(bb: BbPluginApi) {
     async start(signal) {
       try {
         while (!signal.aborted) {
-          // Only opted-in threads are read; no global thread or interaction scan.
           for (const config of store.configs()) {
             if (signal.aborted) break;
             await engine.scan(config.threadId);
           }
           await delay(5000, undefined, { signal });
         }
-      } finally {
-        engine.dispose();
+      } catch (error) {
+        if (!signal.aborted) throw error;
       }
+      // A service run may be restarted without reloading the plugin. Only the
+      // plugin's onDispose hook owns permanent engine disposal.
     },
   });
   const positionals = [
@@ -119,25 +119,14 @@ export default function plugin(bb: BbPluginApi) {
             const thread = await bb.sdk.threads.get({ threadId });
             if (thread.providerId !== "acp-opencode")
               throw new Error("Only acp-opencode threads are supported");
-            const endpoint = localEndpoint(input.options.endpoint);
-            modelId(input.options.reviewer);
-            const timeoutMs = input.options["timeout-ms"];
-            if (
-              !Number.isInteger(timeoutMs) ||
-              timeoutMs < 1000 ||
-              timeoutMs > 120000
-            )
-              throw new Error(
-                "timeout-ms must be an integer from 1,000 to 120,000",
-              );
-            const config: Config = {
+            const config = parseConfig({
               threadId,
               reviewer: input.options.reviewer,
-              endpoint,
+              endpoint: input.options.endpoint,
               observe: input.options.observe ?? false,
-              timeoutMs,
+              timeoutMs: input.options["timeout-ms"],
               revision: randomUUID(),
-            };
+            });
             engine.cancel(threadId);
             db.prepare(
               "INSERT OR REPLACE INTO configs (threadId,value) VALUES (?,?)",
