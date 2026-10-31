@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { describe, it, expect, vi } from "vitest";
 import {
   createFakeSdk,
@@ -409,8 +410,8 @@ describe("review recovery regressions", () => {
     expect(s.resolve).not.toHaveBeenCalled();
   });
   it("continues reviewing after the recovery service crashes and restarts", async () => {
-    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
+    const server = createServer((req, res) =>
+      res.end(
         JSON.stringify({
           choices: [
             {
@@ -426,6 +427,10 @@ describe("review recovery regressions", () => {
         }),
       ),
     );
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
     const { bb, harness } = createFakePluginHost({
       pluginId: "auto-approver",
       sdk: {
@@ -447,7 +452,13 @@ describe("review recovery regressions", () => {
     });
     try {
       await plugin(bb);
-      await harness.behavior.runCli(["enable", "thr_test", "--observe"]);
+      await harness.behavior.runCli([
+        "enable",
+        "thr_test",
+        "--observe",
+        "--endpoint",
+        endpoint,
+      ]);
       const db = bb.storage.database();
       const prepare = vi.spyOn(db, "prepare").mockImplementationOnce(() => {
         throw new Error("transient database failure");
@@ -467,7 +478,8 @@ describe("review recovery regressions", () => {
       await restarted.done;
     } finally {
       await harness.lifecycle.dispose();
-      fetcher.mockRestore();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });
@@ -714,7 +726,10 @@ it("provides directory-format guidance only to opted-in OpenCode threads", async
     await harness.behavior.runCli(["enable", "thr_test"]);
     expect(
       (await harness.behavior.resolveAgentConfiguration(context)).instructions,
-    ).toContain("cd");
+    ).toContain("cd -- '/absolute/intended/directory' &&");
+    expect(
+      (await harness.behavior.resolveAgentConfiguration(context)).instructions,
+    ).not.toContain("builtin");
     context.provider.id = "codex";
     expect(
       (await harness.behavior.resolveAgentConfiguration(context)).instructions,
@@ -791,7 +806,7 @@ it("cancels an unstarted queued job without reading that thread", async () => {
   expect(started).toEqual(["a", "b"]);
 });
 
-it("ignores exhausted human queue rows", async () => {
+it("reviews exhausted human rows as restriction-only context without pausing", async () => {
   const s = setup();
   s.setQueue([
     makeQueueEntry({
@@ -804,6 +819,9 @@ it("ignores exhausted human queue rows", async () => {
   ]);
   await s.engine.scan("thr_test");
   expect(s.resolve).toHaveBeenCalledTimes(1);
+  expect(
+    vi.mocked(s.infer).mock.calls[0][1].failedQueuedHumanRequests,
+  ).toHaveLength(1);
 });
 it("keeps waiting-input recoverable through a temporary queue probe failure", async () => {
   const s = setup();
@@ -831,4 +849,40 @@ it("marks native execution settings unknown in the production inference envelope
   await s.engine.scan("thr_test");
   const input = vi.mocked(s.infer).mock.calls[0][1];
   expect(input.executionContext?.nativeExecutionSettings).toBe("unavailable");
+});
+
+it("recovers transient SDK errors before and after inference without applying the old decision", async () => {
+  const s = setup();
+  s.sdkHarness.stub("threads.queuedMessages.list", async () => {
+    throw Object.assign(new Error("Service unavailable"), { status: 503 });
+  });
+  await s.engine.scan("thr_test");
+  expect(s.store.get("int_test")?.state).toBe("pending-review");
+  expect(s.infer).not.toHaveBeenCalled();
+  s.sdkHarness.stub("threads.queuedMessages.list", async () => []);
+  s.sdkHarness.stub("threads.interactions.get", async () => {
+    throw Object.assign(new Error("Service unavailable"), { status: 503 });
+  });
+  await s.engine.scan("thr_test");
+  expect(s.store.get("int_test")?.state).toBe("pending-review");
+  expect(s.resolve).not.toHaveBeenCalled();
+  s.sdkHarness.stub("threads.interactions.get", async () => interaction());
+  await s.engine.scan("thr_test");
+  expect(s.resolve).toHaveBeenCalledTimes(1);
+  expect(s.infer).toHaveBeenCalledTimes(2);
+});
+
+it("keeps reviewer transport failures terminal until explicit retry", async () => {
+  const s = setup(
+    vi.fn(async () => {
+      throw Object.assign(new Error("Reviewer refused connection"), {
+        code: "ECONNREFUSED",
+      });
+    }),
+  );
+  await s.engine.scan("thr_test");
+  await s.engine.scan("thr_test");
+  expect(s.store.get("int_test")?.state).toBe("failed");
+  expect(s.infer).toHaveBeenCalledTimes(1);
+  expect(s.resolve).not.toHaveBeenCalled();
 });

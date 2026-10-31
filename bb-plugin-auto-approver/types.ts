@@ -19,10 +19,17 @@ export type ReviewInput = {
   currentAgentRequest?: unknown;
   executionContext?: {
     nativeExecutionSettings: "unavailable";
-    cwd: string;
+    cwd?: string;
+    leadingDirectory?: string;
     source: "provider" | "literal-command-prefix";
   };
   userRequests: { seq: number; text: string; omittedAttachments?: string[] }[];
+  failedQueuedHumanRequests?: {
+    id: string;
+    createdAt: number;
+    text: string;
+    omittedAttachments: string[];
+  }[];
   rejectedHumanRequests?: { seq: number; text: string }[];
   recentEvidence: unknown[];
   operation: unknown;

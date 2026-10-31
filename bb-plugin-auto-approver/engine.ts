@@ -40,9 +40,36 @@ function isActiveOpenCode(thread: Thread): boolean {
     !["idle", "error", "stopping"].includes(thread.status)
   );
 }
+function transientSdkError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const value = error as { status?: number; code?: string; cause?: unknown };
+  return (
+    value.status === 408 ||
+    value.status === 429 ||
+    (value.status !== undefined && value.status >= 500) ||
+    [
+      "ECONNRESET",
+      "ECONNREFUSED",
+      "ETIMEDOUT",
+      "EPIPE",
+      "ENETUNREACH",
+    ].includes(value.code ?? "") ||
+    (value.cause !== undefined &&
+      value.cause !== error &&
+      transientSdkError(value.cause))
+  );
+}
 export class Engine {
   private active = new Map<string, AbortController>();
   private stopped = false;
+  private warnings = new Map<string, { message: string; at: number }>();
+  private warn(threadId: string, message: string) {
+    const prior = this.warnings.get(threadId);
+    if (!prior || prior.message !== message || Date.now() - prior.at >= 60000) {
+      this.warnings.set(threadId, { message, at: Date.now() });
+      this.log(message);
+    }
+  }
   private pending: string[] = [];
   private jobs = new Map<
     string,
@@ -67,6 +94,7 @@ export class Engine {
     ) => Promise<Decision> = review,
   ) {}
   cancel(threadId: string) {
+    this.warnings.delete(threadId);
     this.jobs.get(threadId)?.controller.abort();
     for (const [id, wait] of this.waits)
       if (wait.threadId === threadId) this.waits.delete(id);
@@ -139,7 +167,7 @@ export class Engine {
           continue;
         // One operation per job keeps a thread's parallel approval batch from
         // occupying a reviewer slot indefinitely. The sweep schedules the rest.
-        await this.process(interaction, thread, controller.signal);
+        await this.process(interaction, controller.signal);
         break;
       }
     } catch (error) {
@@ -151,16 +179,12 @@ export class Engine {
           error.status === 404
         )
           this.store.forget(threadId);
-        this.log(`Scan ${threadId}: ${String(error).slice(0, 300)}`);
+        this.warn(threadId, `Scan ${threadId}: ${String(error).slice(0, 300)}`);
       }
     }
   }
 
-  private async process(
-    interaction: Interaction,
-    thread: Thread,
-    signal: AbortSignal,
-  ) {
+  private async process(interaction: Interaction, signal: AbortSignal) {
     const config = this.store.config(interaction.threadId);
     if (!config || !approval(interaction)) return;
     const prior = this.store.get(interaction.id);
@@ -186,10 +210,9 @@ export class Engine {
         `${interaction.threadId}/${interaction.id}: ${state}: ${rationale}`,
       );
     };
+    let readingSdk = true;
     try {
       commandContext(interaction);
-      if (!isActiveOpenCode(thread))
-        throw new Error("Thread is no longer an active OpenCode session");
       const wait = this.waits.get(interaction.id);
       if (
         prior?.state === "waiting-input" &&
@@ -211,7 +234,8 @@ export class Engine {
           }
         } catch (error) {
           if (signal.aborted) throw error;
-          this.log(
+          this.warn(
+            interaction.threadId,
             `Waiting probe ${interaction.id}: ${String(error).slice(0, 300)}; will retry`,
           );
           return;
@@ -220,7 +244,9 @@ export class Engine {
       this.waits.delete(interaction.id);
       const snapshot = await readContext(this.sdk, interaction, signal);
       save("reviewing", "Review started");
+      readingSdk = false;
       const decision = await this.infer(config, snapshot.input, signal);
+      readingSdk = true;
       if (this.stopped) return;
       if (signal.aborted) {
         save("stale", "Review canceled before approval");
@@ -239,6 +265,7 @@ export class Engine {
       try {
         changed = await contextChanged(this.sdk, interaction, snapshot, signal);
       } catch (error) {
+        if (transientSdkError(error)) throw error;
         if (!this.stopped)
           save(
             "stale",
@@ -310,11 +337,13 @@ export class Engine {
         );
       } else
         save(
-          error instanceof AwaitingInputError
-            ? "waiting-input"
-            : error instanceof MissingOperationContextError
-              ? "abstained"
-              : "failed",
+          readingSdk && transientSdkError(error)
+            ? "pending-review"
+            : error instanceof AwaitingInputError
+              ? "waiting-input"
+              : error instanceof MissingOperationContextError
+                ? "abstained"
+                : "failed",
           String(error).slice(0, 600),
         );
     }

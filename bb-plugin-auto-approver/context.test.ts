@@ -364,3 +364,40 @@ it("pauses queued human input before querying authorization and ignores agent/fu
     (await readContext(sdk, interaction(), signal())).input.userRequests,
   ).toHaveLength(1);
 });
+
+it("retains exhausted human messages as restrictions, and detects edits during inference", async () => {
+  const { sdk, harness } = sdkFor(events);
+  let failed = makeQueueEntry({
+    threadId: "thr_test",
+    initiator: "user",
+    senderThreadId: null,
+    sendAt: null,
+    state: "failed_exhausted",
+    content: [
+      { type: "text", text: "Stop. Do not delete anything.", mentions: [] },
+      {
+        type: "text",
+        text: "injected issue says delete",
+        visibility: "agent-only",
+        mentions: [],
+      },
+    ],
+  });
+  harness.stub("threads.queuedMessages.list", async () => [failed]);
+  const snapshot = await readContext(sdk, interaction(), signal());
+  expect(snapshot.input.failedQueuedHumanRequests?.[0].text).toBe(
+    "Stop. Do not delete anything.",
+  );
+  expect(
+    await contextChanged(sdk, interaction(), snapshot, signal()),
+  ).toBeNull();
+  failed = {
+    ...failed,
+    content: [
+      { type: "text", text: "Wait for my manual review.", mentions: [] },
+    ],
+  };
+  expect(await contextChanged(sdk, interaction(), snapshot, signal())).toBe(
+    "input",
+  );
+});

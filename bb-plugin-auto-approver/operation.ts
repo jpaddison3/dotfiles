@@ -4,7 +4,8 @@ export class MissingOperationContextError extends Error {}
 
 /** Never fill a missing operation cwd from a human request or thread default. */
 export function commandContext(interaction: Interaction): {
-  cwd: string;
+  cwd?: string;
+  leadingDirectory?: string;
   source: "provider" | "literal-command-prefix";
 } {
   if (
@@ -23,10 +24,14 @@ export function commandContext(interaction: Interaction): {
   // commands are accepted here. The model must still authorize the entire text,
   // including any subsequent directory changes and all side effects.
   const prefix =
-    /^[ \t]*cd[ \t]+--[ \t]+'(\/[^'\x00-\x1f]*)'[ \t]*&&[ \t]*\S/u.exec(
+    /^[ \t]*cd[ \t]+(?:--[ \t]+)?(?:'(\/[^'\x00-\x1f]*)'|(\/[A-Za-z0-9._/-]*))[ \t]*&&[ \t]*\S/u.exec(
       command,
     );
-  if (prefix) return { cwd: prefix[1], source: "literal-command-prefix" };
+  if (prefix)
+    return {
+      leadingDirectory: prefix[1] ?? prefix[2],
+      source: "literal-command-prefix",
+    };
   throw new MissingOperationContextError(
     "The pending operation has no actual working directory. Resolve manually, or propose a new command beginning with cd -- '/absolute/directory' &&. The thread default and human-requested directory are not substitutes.",
   );

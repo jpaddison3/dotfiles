@@ -30,7 +30,7 @@ describe("actual operation directory", () => {
         operation("cd -- '/work/safe directory' && trash old-build"),
       ),
     ).toEqual({
-      cwd: "/work/safe directory",
+      leadingDirectory: "/work/safe directory",
       source: "literal-command-prefix",
     });
   });
@@ -49,5 +49,16 @@ describe("actual operation directory", () => {
     expect(() => commandContext(operation(command))).toThrow(
       MissingOperationContextError,
     );
+  });
+});
+
+it.each([
+  "cd /work/safe && npm test",
+  "cd -- /work/safe && npm test",
+  "cd '/work/safe' && npm test",
+])("recognizes a literal ordinary prefix %s", (command) => {
+  expect(commandContext(operation(command))).toEqual({
+    leadingDirectory: "/work/safe",
+    source: "literal-command-prefix",
   });
 });
