@@ -806,7 +806,7 @@ it("cancels an unstarted queued job without reading that thread", async () => {
   expect(started).toEqual(["a", "b"]);
 });
 
-it("reviews exhausted human rows as restriction-only context without pausing", async () => {
+it("pauses exhausted human input without inference and resumes only after it is cleared", async () => {
   const s = setup();
   s.setQueue([
     makeQueueEntry({
@@ -818,10 +818,14 @@ it("reviews exhausted human rows as restriction-only context without pausing", a
     }),
   ]);
   await s.engine.scan("thr_test");
+  expect(s.resolve).not.toHaveBeenCalled();
+  expect(s.infer).not.toHaveBeenCalled();
+  expect(s.store.get("int_test")?.state).toBe("waiting-input");
+  await s.engine.scan("thr_test");
+  expect(s.infer).not.toHaveBeenCalled();
+  s.setQueue([]);
+  await s.engine.scan("thr_test");
   expect(s.resolve).toHaveBeenCalledTimes(1);
-  expect(
-    vi.mocked(s.infer).mock.calls[0][1].failedQueuedHumanRequests,
-  ).toHaveLength(1);
 });
 it("keeps waiting-input recoverable through a temporary queue probe failure", async () => {
   const s = setup();
@@ -905,5 +909,39 @@ it("handles cyclic SDK error causes without leaving a recovering review", async 
   await s.engine.scan("thr_test");
   expect(s.store.get("int_test")?.state).toBe("failed");
   expect(s.infer).not.toHaveBeenCalled();
+  expect(s.resolve).not.toHaveBeenCalled();
+});
+
+it("cannot apply an approval when exhausted human input appears during inference", async () => {
+  const infer = vi.fn(async (): Promise<Decision> => {
+    s.setQueue([
+      makeQueueEntry({
+        threadId: "thr_test",
+        initiator: "user",
+        senderThreadId: null,
+        sendAt: null,
+        state: "failed_exhausted",
+        createdAt: 1,
+        updatedAt: 3000,
+        content: [
+          {
+            type: "text",
+            text: "Stop until I explicitly confirm",
+            mentions: [],
+          },
+        ],
+      }),
+    ]);
+    return {
+      decision: "approve",
+      rationale: "The earlier accepted instruction authorized this",
+    };
+  });
+  const s = setup(infer);
+  await s.engine.scan("thr_test");
+  expect(s.store.get("int_test")?.state).toBe("waiting-input");
+  expect(s.resolve).not.toHaveBeenCalled();
+  await s.engine.scan("thr_test");
+  expect(infer).toHaveBeenCalledTimes(1);
   expect(s.resolve).not.toHaveBeenCalled();
 });

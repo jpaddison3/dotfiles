@@ -37,54 +37,26 @@ export class AwaitingInputError extends Error {
     super(message);
   }
 }
-async function humanQueue(
+export async function hasQueuedHumanInput(
   sdk: PluginBbSdk,
   threadId: string,
   signal: AbortSignal,
-) {
-  const rows = (
-    await sdk.threads.queuedMessages.list({ threadId, signal })
-  ).filter(
+): Promise<boolean> {
+  const rows = await sdk.threads.queuedMessages.list({ threadId, signal });
+  // All due human rows, including exhausted delivery failures, pause approval.
+  // Creation/edit/delivery timestamps cannot reliably order queued human intent.
+  return rows.some(
     (row) =>
       row.initiator === "user" &&
       row.senderThreadId === null &&
       (row.sendAt === null || row.sendAt <= Date.now()),
   );
-  const failed = rows
-    .filter((row) => row.state === "failed_exhausted")
-    .map((row) => {
-      const visible = row.content.filter((block) => !hidden(block));
-      return {
-        id: row.id,
-        createdAt: row.createdAt,
-        text: visible
-          .filter((block) => block.type === "text")
-          .map((block) => block.text)
-          .join("\n"),
-        omittedAttachments: visible
-          .filter((block) => block.type !== "text")
-          .map((block) => block.type),
-      };
-    })
-    .sort((a, b) => a.id.localeCompare(b.id));
-  return {
-    pending: rows.some((row) => row.state !== "failed_exhausted"),
-    failed,
-  };
-}
-export async function hasQueuedHumanInput(
-  sdk: PluginBbSdk,
-  threadId: string,
-  signal: AbortSignal,
-) {
-  return (await humanQueue(sdk, threadId, signal)).pending;
 }
 export const MAX_CONTEXT_BYTES = 96 * 1024;
 export type ContextSnapshot = {
   input: ReviewInput;
   authoritySeq: number;
   evidenceSeq: number;
-  failedQueueDigest: string;
 };
 
 function hidden(block: object): boolean {
@@ -118,7 +90,6 @@ export function buildContext(
   events: Event[],
   interaction: Interaction,
   evidence: Event[] = events,
-  failedQueuedHumanRequests: ReviewInput["failedQueuedHumanRequests"] = [],
 ): ReviewInput {
   const accepted = new Set(
     events
@@ -206,7 +177,6 @@ export function buildContext(
       throw new Error("Current user request includes unsupported attachments");
     return {
       seq: e.seq,
-      createdAt: e.createdAt,
       ...(attachments.length ? { omittedAttachments: attachments } : {}),
       text: visible
         .filter((b) => b.type === "text")
@@ -271,22 +241,12 @@ export function buildContext(
     },
     userRequests,
     rejectedHumanRequests,
-    failedQueuedHumanRequests,
     recentEvidence,
     operation: interaction.payload,
   };
   if (Buffer.byteLength(JSON.stringify(input)) > MAX_CONTEXT_BYTES)
     throw new Error(
-      `Context exceeds 96 KiB; leaving request pending without truncating human authority or operation.${
-        failedQueuedHumanRequests?.length
-          ? ` Exhausted human queue rows are included (${failedQueuedHumanRequests
-              .slice(0, 12)
-              .map((row) => row.id)
-              .join(
-                ", ",
-              )}); inspect the BB queue and delete obsolete failed rows to remove their text/restrictions before retrying.`
-          : ""
-      }`,
+      "Context exceeds 96 KiB; leaving request pending without truncating human authority or operation",
     );
   return input;
 }
@@ -296,10 +256,9 @@ export async function readContext(
   interaction: Interaction,
   signal: AbortSignal,
 ): Promise<ContextSnapshot> {
-  const queue = await humanQueue(sdk, interaction.threadId, signal);
-  if (queue.pending)
+  if (await hasQueuedHumanInput(sdk, interaction.threadId, signal))
     throw new AwaitingInputError(
-      "Human input is queued behind the current operation; resolve the pending card manually or remove/send the queued input",
+      "Human input is queued (including any exhausted delivery failures). Automatic review is paused until the human resolves the pending card or explicitly clears/delivers queued input; agents must not delete human messages to unblock themselves.",
     );
   let events: Event[] = [];
   let beforeSeq: string | undefined;
@@ -343,13 +302,7 @@ export async function readContext(
       const authoritySeq = Math.max(0, ...events.map((e) => e.seq));
       try {
         return {
-          input: buildContext(
-            events,
-            interaction,
-            [...evidence].reverse(),
-            queue.failed,
-          ),
-          failedQueueDigest: digest(queue.failed),
+          input: buildContext(events, interaction, [...evidence].reverse()),
           authoritySeq,
           evidenceSeq: Math.max(0, ...evidence.map((e) => e.seq)),
         };
@@ -374,7 +327,7 @@ export async function contextChanged(
   snapshot: ContextSnapshot,
   signal: AbortSignal,
 ): Promise<"input" | "evidence" | null> {
-  const [authority, evidence, queue] = await Promise.all([
+  const [authority, evidence, queuedHuman] = await Promise.all([
     sdk.threads.events.list({
       threadId: interaction.threadId,
       types: AUTHORITY_TYPES,
@@ -391,11 +344,9 @@ export async function contextChanged(
       limit: "1",
       signal,
     }),
-    humanQueue(sdk, interaction.threadId, signal),
+    hasQueuedHumanInput(sdk, interaction.threadId, signal),
   ]);
-  return queue.pending ||
-    digest(queue.failed) !== snapshot.failedQueueDigest ||
-    authority.length
+  return queuedHuman || authority.length
     ? "input"
     : evidence.length
       ? "evidence"

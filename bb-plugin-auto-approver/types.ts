@@ -25,17 +25,10 @@ export type ReviewInput = {
   };
   userRequests: {
     seq: number;
-    createdAt?: number;
     text: string;
     omittedAttachments?: string[];
   }[];
-  failedQueuedHumanRequests?: {
-    id: string;
-    createdAt: number;
-    text: string;
-    omittedAttachments: string[];
-  }[];
-  rejectedHumanRequests?: { seq: number; createdAt?: number; text: string }[];
+  rejectedHumanRequests?: { seq: number; text: string }[];
   recentEvidence: unknown[];
   operation: unknown;
 };

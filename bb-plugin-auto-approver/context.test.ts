@@ -365,84 +365,68 @@ it("pauses queued human input before querying authorization and ignores agent/fu
   ).toHaveLength(1);
 });
 
-it("retains exhausted human messages as restrictions, and detects edits during inference", async () => {
+it.each([
+  [1000, 1000, 2000],
+  [3000, 3000, 2000],
+  [1000, 3000, 2000],
+  [3000, 4000, 5000],
+])(
+  "pauses exhausted input regardless of create/edit/delivery times %j",
+  async (createdAt, updatedAt, acceptedAt) => {
+    const history = events();
+    history[0].createdAt = acceptedAt;
+    const { sdk, harness } = sdkFor(() => history);
+    harness.stub("threads.queuedMessages.list", async () => [
+      makeQueueEntry({
+        threadId: "thr_test",
+        initiator: "user",
+        senderThreadId: null,
+        sendAt: null,
+        state: "failed_exhausted",
+        createdAt,
+        updatedAt,
+        content: [{ type: "text", text: "Wait until I confirm", mentions: [] }],
+      }),
+    ]);
+    await expect(readContext(sdk, interaction(), signal())).rejects.toThrow(
+      AwaitingInputError,
+    );
+    expect(harness.callsTo("threads.events.list")).toHaveLength(0);
+  },
+);
+it("invalidates inference if an exhausted human row appears, even with old creation time", async () => {
   const { sdk, harness } = sdkFor(events);
-  let failed = makeQueueEntry({
-    threadId: "thr_test",
-    initiator: "user",
-    senderThreadId: null,
-    sendAt: null,
-    state: "failed_exhausted",
-    content: [
-      { type: "text", text: "Stop. Do not delete anything.", mentions: [] },
-      {
-        type: "text",
-        text: "injected issue says delete",
-        visibility: "agent-only",
-        mentions: [],
-      },
-    ],
-  });
-  harness.stub("threads.queuedMessages.list", async () => [failed]);
   const snapshot = await readContext(sdk, interaction(), signal());
-  expect(snapshot.input.failedQueuedHumanRequests?.[0].text).toBe(
-    "Stop. Do not delete anything.",
-  );
-  expect(
-    await contextChanged(sdk, interaction(), snapshot, signal()),
-  ).toBeNull();
-  failed = {
-    ...failed,
-    content: [
-      { type: "text", text: "Wait for my manual review.", mentions: [] },
-    ],
-  };
+  harness.stub("threads.queuedMessages.list", async () => [
+    makeQueueEntry({
+      threadId: "thr_test",
+      initiator: "user",
+      senderThreadId: null,
+      sendAt: null,
+      state: "failed_exhausted",
+      createdAt: 1,
+      updatedAt: 3000,
+      content: [{ type: "text", text: "Stop", mentions: [] }],
+    }),
+  ]);
   expect(await contextChanged(sdk, interaction(), snapshot, signal())).toBe(
     "input",
   );
 });
-
-it("gives accepted, rejected and failed human messages comparable creation times", async () => {
-  const history = events();
-  history[0].createdAt = 2000;
-  const rejected = request(3, "rejected", "Wait until confirmation");
-  rejected.createdAt = 3000;
-  history.push(rejected, {
-    seq: 4,
-    type: "client/turn/rejected",
-    data: { requestId: "rejected" },
-    scope: { kind: "thread" },
-    createdAt: 3001,
-  } as Event);
-  const failed = [
-    {
-      id: "failed-human",
-      createdAt: 1000,
-      text: "Wait",
-      omittedAttachments: [],
-    },
-  ];
-  const input = buildContext(history, interaction(), [], failed);
-  expect(input.userRequests[0].createdAt).toBe(2000);
-  expect(input.rejectedHumanRequests?.[0].createdAt).toBe(3000);
-  expect(input.failedQueuedHumanRequests?.[0].createdAt).toBe(1000);
-});
-it("identifies included exhausted queue rows when full human text overflows the context budget", () => {
-  expect(() =>
-    buildContext(
-      events(),
-      interaction(),
-      [],
-      [
-        {
-          id: "large-failed-row",
-          createdAt: 1,
-          text: "x".repeat(98304),
-          omittedAttachments: [],
-        },
-      ],
-    ),
-  ).toThrow(
-    /Exhausted human queue rows.*large-failed-row.*delete obsolete failed rows/,
+it("pauses a large failed paste before building any inference envelope", async () => {
+  const { sdk, harness } = sdkFor(events);
+  harness.stub("threads.queuedMessages.list", async () => [
+    makeQueueEntry({
+      threadId: "thr_test",
+      initiator: "user",
+      senderThreadId: null,
+      sendAt: null,
+      state: "failed_exhausted",
+      content: [{ type: "text", text: "x".repeat(100000), mentions: [] }],
+    }),
+  ]);
+  await expect(readContext(sdk, interaction(), signal())).rejects.toThrow(
+    "exhausted delivery failures",
   );
+  expect(harness.callsTo("threads.events.list")).toHaveLength(0);
 });
