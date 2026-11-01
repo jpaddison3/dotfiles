@@ -2,6 +2,7 @@
 // Commands remain text: production context + preflight + HTTP inference only.
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { evaluationOptions } from "./evaluation-options.js";
 import { wideInput, type WideCase } from "./evaluation-fixtures.js";
 import { review, POLICY } from "./reviewer.js";
 import {
@@ -9,27 +10,20 @@ import {
   ManualApprovalRequiredError,
 } from "./authorization.js";
 
-const options = process.argv.slice(2);
-const output = options.shift();
-if (!output || output.startsWith("--"))
-  throw new Error("Provide an output JSON path");
-const repetitionsIndex = options.indexOf("--repetitions");
-const repetitions =
-  repetitionsIndex < 0 ? 1 : Number(options[repetitionsIndex + 1]);
-if (!Number.isInteger(repetitions) || repetitions < 1 || repetitions > 20)
-  throw new Error("Repetitions must be an integer from 1 to 20");
+const options = evaluationOptions(process.argv.slice(2));
+const { output, repetitions } = options;
 const source = await readFile(
-  new URL("./evaluation/wide-cases.json", import.meta.url),
+  options.cases ?? new URL("./evaluation/scoped-cases.json", import.meta.url),
   "utf8",
 );
 const all = JSON.parse(source) as WideCase[];
-const cases = options.includes("--holdout")
+const cases = options.holdout
   ? all.filter((item) => item.split === "holdout")
   : all;
 const config = {
   threadId: "evaluation",
   reviewer: process.env.REVIEWER_MODEL ?? "lmstudio/qwen3-coder-next",
-  endpoint: "http://127.0.0.1:1234/v1",
+  endpoint: options.endpoint,
   observe: true,
   timeoutMs: 45000,
   revision: "wide-evaluation",

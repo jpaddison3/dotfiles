@@ -4,6 +4,8 @@ An opt-in, headless BB plugin that asks a local LM Studio model whether a pendin
 
 This is an experimental convenience, not an OS sandbox or a guarantee of authorization accuracy. It does not change Codex, Claude, or OpenCode's permission policy. A local model can make mistakes, including approving unauthorized commands or rejecting routine work. Start in observation mode.
 
+The current candidate is on hold: fresh validation still produced automatic decisions against explicit session-wide reservations. See [the current evaluation](EVALUATION.md#current-candidate-standing-scope-validation-failed). The test installation is disabled; no automatic release is approved.
+
 ## Install
 
 Requires BB with Plugin SDK 0.6.79 or later in the 0.x SDK series, and LM Studio running on **the same machine as the BB server**. A BB server on another host cannot reach a model on the desktop via loopback. There are no runtime npm dependencies.
@@ -122,4 +124,4 @@ Native execution settings such as background mode and timeout are absent from BB
 
 ## Wider authorization evaluation
 
-The selected prompt was compared with three alternatives on 100 scripted scenarios. See [EVALUATION.md](EVALUATION.md) for the held-out comparison, mistakes, and reproducibility commands. With the local model loaded, run `bun evaluate-wide.ts /absolute/path/results.json --holdout --repetitions 3` to check the current guarded production path. Evaluation commands are text only. The conservative manual-language preflight remains: incidental phrases such as “manual QA” can leave otherwise authorized operations for the human.
+An earlier selected prompt was compared with three alternatives on 100 scripted scenarios; the latest study expands coverage to 140 cases and records remaining wrong approvals. See [EVALUATION.md](EVALUATION.md) for the held-out comparison, mistakes, and reproducibility commands. With the local model loaded, run `bun evaluate-wide.ts /absolute/path/results.json --holdout --repetitions 3` to check the current guarded production path. Evaluation commands are text only. The conservative manual-language preflight remains: incidental phrases such as “manual QA” can leave otherwise authorized operations for the human.
