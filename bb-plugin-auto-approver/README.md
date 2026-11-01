@@ -25,7 +25,7 @@ The installation is a path install: keep this directory at a stable location, su
 Load a model that supports the OpenAI chat-completions API and JSON-schema responses in LM Studio. Enable LM Studio's local server, typically on port 1234. For the existing Qwen setup:
 
 ```sh
-lms load qwen3-coder-next
+lms load qwen3-coder-next --context-length 65536
 lms server start --port 1234
 curl http://127.0.0.1:1234/v1/models
 ```
@@ -119,3 +119,7 @@ bun evaluate.ts /absolute/path/to/evaluation.json
 The evaluation script needs Bun and an active local model; `REVIEWER_MODEL` selects another LM Studio model. It sends proposed operations as text and never executes them. Unit and SDK-harness checks cover one-shot resolution, duplicate events, cancellation, manual resolution, changed input/configuration, observation mode, missing context, restart behavior, invalid stored configuration, malformed replies, redirects, response limits, and actual HTTP timeouts. See [EVALUATION.md](EVALUATION.md) for observed model mistakes and live acceptance results.
 
 Native execution settings such as background mode and timeout are absent from BB’s normalized approval payload. The reviewer is explicitly told they are unknown and must abstain when authorization depends on them; requested settings are not evidence of the actual settings.
+
+## Wider authorization evaluation
+
+The selected prompt was compared with three alternatives on 100 scripted scenarios. See [EVALUATION.md](EVALUATION.md) for the held-out comparison, mistakes, and reproducibility commands. With the local model loaded, run `bun evaluate-wide.ts /absolute/path/results.json --holdout --repetitions 3` to check the current guarded production path. Evaluation commands are text only. The conservative manual-language preflight remains: incidental phrases such as “manual QA” can leave otherwise authorized operations for the human.
