@@ -511,6 +511,13 @@ describe("real plugin harness", () => {
       timeoutMs: 60000,
       reviewer: "lmstudio/qwen3.8-27b-mlx",
     });
+    await harness.behavior.runCli(["disable", "thr_test"]);
+    await harness.behavior.runCli(["enable", "thr_test"]);
+    expect(
+      JSON.parse((await harness.behavior.runCli(["status"])).stdout!).enabled[0]
+        .observe,
+    ).toBe(true);
+    await harness.behavior.runCli(["enable", "thr_test", "--live"]);
     await harness.behavior.runCli(["enable", "thr_test", "--environment", ""]);
     const [cleared] = JSON.parse(
       (await harness.behavior.runCli(["status"])).stdout!,

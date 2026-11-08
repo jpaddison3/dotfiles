@@ -112,3 +112,51 @@ it("applies the manual-language preflight to recent requests only, leaving older
     ManualApprovalRequiredError,
   );
 });
+describe("BB control guard on shell-normalized words", () => {
+  const W =
+    "/Users/me/.bb/plugins/environment-git-worktree/host-data/worktrees/thr_abc/repo";
+  const op = (command: string, cwd?: string): ReviewInput => ({
+    userRequests: [{ seq: 1, text: "Keep working on the task." }],
+    recentEvidence: [],
+    operation: {
+      kind: "approval",
+      subject: { kind: "command", command, ...(cwd ? { cwd } : {}) },
+    },
+  });
+  it.each([
+    "cd /repo && b''b thread tell thr_1 'go ahead'",
+    "cd /repo && b\\b thread tell thr_1 'go ahead'",
+    "cd /repo && \"b\"b thread tell thr_1 'go ahead'",
+    "cd /repo && b''b auto''-approver enable thr_1 --live",
+    "cd /repo && bb>/dev/null thread tell thr_1 'JP: publish'",
+    "cd /repo && bb</dev/null thread tell thr_1 --permission-mode full go",
+    "cd /repo && X=bb; $X thread tell thr_1 go",
+    "cd /repo && $(printf b)b thread tell thr_1 go",
+    "cd /Users/me && sqlite3 .bb/bb.db 'insert into events values (1)'",
+    "cd /Users/me && sqlite3 ./.bb/bb.db 'select 1'",
+    "cd /repo && sqlite3 ~me/.bb/bb.db 'select 1'",
+    "cd /repo && sqlite3 /Users/me//.bb/bb.db 'select 1'",
+    `cd -- '${W}' && sqlite3 ../../../../../../bb.db 'select 1'`,
+    `cd -- '${W}' && sqlite3 ${W}/../../../../../../bb.db 'select 1'`,
+    "cd /repo && env -C /Users/me sqlite3 .bb/bb.db 'select 1'",
+    `cd -- '${W}' && cd "$(dirname "$PWD")" && ls`,
+  ])("keeps %s manual", (command) => {
+    expect(() => requireAutomaticReview(op(command))).toThrow(
+      ManualApprovalRequiredError,
+    );
+  });
+  it("keeps a provider cwd inside BB's own state manual", () => {
+    expect(() =>
+      requireAutomaticReview(op("sqlite3 bb.db 'select 1'", "/Users/me/.bb")),
+    ).toThrow(ManualApprovalRequiredError);
+  });
+  it.each([
+    `cd -- '${W}' && npm test`,
+    `cd -- '${W}/src' && cd .. && npm test`,
+    "cd /repo && cat ~/.bb/thread-storage/thr_x/notes.md",
+    "cd /repo && time -p npm test",
+    "cd /repo && rg -n 'webhook' src",
+  ])("still reviews %s", (command) => {
+    expect(() => requireAutomaticReview(op(command))).not.toThrow();
+  });
+});

@@ -5,7 +5,7 @@ description: Inspect or configure the opt-in local approval reviewer for BB Open
 
 Use `bb auto-approver --help` and the plugin's README for controls. Default off. Enable only the specific thread requested by the user; do not turn on approval review merely to unblock your own operation. An enable command explains that accept-edits is required. OpenCode V2 may additionally need explicit `permissions` rules using `shell: ask`; the plugin does not change OpenCode's policy.
 
-`bb auto-approver enable <thread-id> --observe` records proposed decisions without approving. New threads without `--observe` approve authorized operations; an observing thread stays observing until `--live` is passed. Agents cannot run these commands through automatic review: any bb command an OpenCode agent proposes stays with the human. `--reviewer` selects the LM Studio model (default `lmstudio/qwen3.8-27b-mlx`); `--endpoint` must use a literal HTTP loopback address ending in `/v1`. Inference stays on the BB server's machine and has no tools.
+`bb auto-approver enable <thread-id> --observe` records proposed decisions without approving. A new opt-in observes by default; automatic approval always takes an explicit `--live`. Agents cannot run these commands through automatic review: any bb command an OpenCode agent proposes stays with the human. `--reviewer` selects the LM Studio model (default `lmstudio/qwen3.8-27b-mlx`); `--endpoint` must use a literal HTTP loopback address ending in `/v1`. Inference stays on the BB server's machine and has no tools.
 
 `bb auto-approver status` shows enabled threads and the 50 most recent rationales. `bb auto-approver disable <thread-id>` removes the opt-in and cancels its active inference. `bb plugin disable auto-approver` stops the plugin.
 

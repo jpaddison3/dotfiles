@@ -73,23 +73,62 @@ export function referenceWords(command: string): Word[][] {
   return commands.filter((c) => c.length);
 }
 
-// Skip leading NAME=value assignments and simple wrappers (env, sudo, command,
-// exec, nohup, time) so /opt/homebrew/bin/gh or sudo curl is still recognized.
-const WRAPPERS = new Set(["env", "sudo", "command", "exec", "nohup", "time"]);
-const WRAPPER_ARGUMENT_FLAGS = new Set(["-u", "-g", "-C", "-S", "-p"]);
-function programIndex(words: Word[]): number {
+// Skip leading NAME=value assignments and simple wrappers so
+// /opt/homebrew/bin/gh or sudo curl is still recognized. Each wrapper lists the
+// flags that take a separate value; `time -p` and `command -p` take none.
+const WRAPPER_VALUE_FLAGS: Record<string, string[]> = {
+  env: ["-u", "-C", "-P", "-S", "--unset", "--chdir", "--split-string"],
+  sudo: [
+    "-u",
+    "-g",
+    "-C",
+    "-D",
+    "-p",
+    "-h",
+    "-U",
+    "-r",
+    "-t",
+    "--user",
+    "--group",
+    "--chdir",
+    "--prompt",
+  ],
+  exec: ["-a"],
+  command: [],
+  nohup: [],
+  time: [],
+};
+// Wrapper flags that run the program in another directory.
+const WRAPPER_DIRECTORY_FLAGS = new Set(["-C", "-D", "--chdir"]);
+export type Wrapped = { start: number; directories: Word[] };
+export function programIndex(words: Word[]): Wrapped {
   let i = 0;
+  const directories: Word[] = [];
   while (i < words.length) {
     const text = words[i].text;
+    const wrapper = posix.basename(text);
     if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(text)) i++;
-    else if (WRAPPERS.has(posix.basename(text))) {
+    else if (Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper)) {
+      const takesValue = WRAPPER_VALUE_FLAGS[wrapper];
       i++;
-      while (i < words.length && words[i].text.startsWith("-"))
-        i += WRAPPER_ARGUMENT_FLAGS.has(words[i].text) ? 2 : 1;
+      while (i < words.length && words[i].text.startsWith("-")) {
+        const [flag, attached] = words[i].text.split(/=(.*)/su);
+        if (
+          WRAPPER_DIRECTORY_FLAGS.has(flag) &&
+          ["env", "sudo"].includes(wrapper)
+        )
+          directories.push(
+            attached !== undefined
+              ? { text: attached, literal: words[i].literal }
+              : (words[i + 1] ?? { text: "", literal: false }),
+          );
+        i += takesValue.includes(flag) && attached === undefined ? 2 : 1;
+      }
     } else break;
   }
-  return i;
+  return { start: i, directories };
 }
+export const DIRECTORY_COMMANDS = ["cd", "pushd", "popd", "chdir"];
 
 type References = {
   files: Word[];
@@ -106,9 +145,14 @@ export function disclosureReferences(input: ReviewInput): References {
   const limitations = new Set<string>();
   let directoryChanges = 0;
   for (const words of segments) {
-    if (["cd", "pushd", "popd", "chdir"].includes(words[0].text))
+    const { start, directories } = programIndex(words);
+    if (
+      DIRECTORY_COMMANDS.includes(words[0].text) ||
+      DIRECTORY_COMMANDS.includes(words[start]?.text ?? "")
+    )
       directoryChanges++;
-    const start = programIndex(words);
+    // env -C / sudo -D run the program elsewhere: relative sources are unknown.
+    directoryChanges += directories.length;
     const program = posix.basename(words[start]?.text ?? "");
     const ghApi = program === "gh" && words[start + 1]?.text === "api";
     // Short flags mean different things per program: -T is curl's upload, but

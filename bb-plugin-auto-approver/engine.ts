@@ -217,6 +217,11 @@ export class Engine {
     // Diagnostic identifier for the reviewed operation/config, not a replay lock.
     const fingerprint = digest({ interaction, config });
     const save = (state: string, rationale: string) => {
+      // Re-review counters count consecutive changes for one pending review.
+      if (state !== "pending-review" && state !== "reviewing") {
+        this.factChanges.delete(interaction.id);
+        this.evidenceChanges.delete(interaction.id);
+      }
       const stored = this.store.get(interaction.id);
       if (stored?.state === state && stored.rationale === rationale) return;
       this.store.put({

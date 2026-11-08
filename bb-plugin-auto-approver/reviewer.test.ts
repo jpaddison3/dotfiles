@@ -303,8 +303,13 @@ it("bypasses inherited environment proxies even when Node enables them", async (
   });
   const codeUrl = (code: string) =>
     `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+  const disclosureCode = stripTypeScriptTypes(
+    await readFile(new URL("./disclosure.ts", import.meta.url), "utf8"),
+  );
   const authCode = stripTypeScriptTypes(
-    await readFile(new URL("./authorization.ts", import.meta.url), "utf8"),
+    (
+      await readFile(new URL("./authorization.ts", import.meta.url), "utf8")
+    ).replace('"./disclosure.js"', JSON.stringify(codeUrl(disclosureCode))),
   );
   const reviewerSource = await readFile(
     new URL("./reviewer.ts", import.meta.url),

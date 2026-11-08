@@ -141,12 +141,12 @@ export default function plugin(bb: BbPluginApi) {
             observe: {
               type: "boolean",
               description:
-                "Record proposed decisions without approving; stays on until --live",
+                "Record proposed decisions without approving (the default for a new opt-in); stays on until --live",
             },
             live: {
               type: "boolean",
               description:
-                "Switch an observing thread to automatic approval (required to leave observation)",
+                "Approve authorized operations automatically; required to leave observation, including on a new opt-in",
             },
             "timeout-ms": {
               type: "integer",
@@ -183,7 +183,7 @@ export default function plugin(bb: BbPluginApi) {
               observe: input.options.live
                 ? false
                 : // An omitted boolean flag arrives as false, not undefined.
-                  input.options.observe === true || (current?.observe ?? false),
+                  input.options.observe === true || (current?.observe ?? true),
               timeoutMs:
                 input.options["timeout-ms"] ?? current?.timeoutMs ?? 180000,
               revision: randomUUID(),
