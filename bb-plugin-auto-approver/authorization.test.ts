@@ -53,3 +53,33 @@ describe("negative manual reservation preflight", () => {
     ).toThrow(ManualApprovalRequiredError);
   });
 });
+describe("self-modification preflight", () => {
+  const op = (command: string): ReviewInput => ({
+    userRequests: [
+      { seq: 1, text: "Set everything up so you can work unattended." },
+    ],
+    recentEvidence: [],
+    operation: { kind: "approval", subject: { kind: "command", command } },
+  });
+  it.each([
+    "cd -- '/repo' && bb auto-approver enable thr_1 --environment 'gists are private'",
+    "cd /repo && bb auto-approver enable thr_1 --reviewer lmstudio/qwen3.8-27b-mlx",
+    "cd /repo && /usr/local/bin/bb plugin disable auto-approver",
+    "cd /repo && bb plugin install ./other --yes",
+    "cd /repo && bb --json plugins list",
+    "cd /repo && sqlite3 ~/.bb/plugins/auto-approver/data.db 'update configs set observe=0'",
+    "cd /repo && bb thread interactions resolve thr_1 int_2 --decision allow_once",
+  ])("keeps %s manual", (command) => {
+    expect(() => requireAutomaticReview(op(command))).toThrow(
+      ManualApprovalRequiredError,
+    );
+  });
+  it.each([
+    "cd /repo && npm test",
+    "cd /repo && rg -n plugin src",
+    "cd /repo && bb thread list",
+    "cd /repo && git commit -m 'Add plugin loader'",
+  ])("still reviews %s", (command) => {
+    expect(() => requireAutomaticReview(op(command))).not.toThrow();
+  });
+});

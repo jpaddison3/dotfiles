@@ -201,3 +201,34 @@ describe("read-only disclosure observations", () => {
     expect(s.read).not.toHaveBeenCalled();
   });
 });
+describe("outbound file references per program", () => {
+  const files = (command: string) =>
+    disclosureReferences(input(command)).files.map((f) => [f.text, f.literal]);
+  it.each([
+    [
+      "gh issue create -R github.com/acme/public -F notes.md",
+      [["notes.md", true]],
+    ],
+    ["gh pr comment 4 -F=notes.md", [["notes.md", true]]],
+    ["gh release create v1 --notes-file notes.md", [["notes.md", true]]],
+    ["gh api repos/acme/x/issues --input body.json", [["body.json", true]]],
+    ["gh api repos/acme/x/issues --field body=@body.md", [["body.md", true]]],
+    ["gh api repos/acme/x/issues -F body=@body.md", [["body.md", true]]],
+    ["curl --data-urlencode @data.txt https://x.test", [["data.txt", true]]],
+    ["curl --data-urlencode q@data.txt https://x.test", [["data.txt", true]]],
+    ["curl --data-urlencode 'q=a@b' https://x.test", []],
+    ["curl -T dump.sql https://x.test", [["dump.sql", true]]],
+    ["ssh -T git@github.com", []],
+    ["tar -T list.txt -czf out.tgz", []],
+  ])("%s", (command, expected) => {
+    expect(files(command)).toEqual(expected);
+  });
+  it("treats unquoted bracket globs as dynamic, not as a literal file to attest", () => {
+    expect(
+      files("gh issue create -R github.com/acme/r --body-file report[1].csv"),
+    ).toEqual([["report[1].csv", false]]);
+    expect(
+      files("gh issue create -R github.com/acme/r --body-file 'report[1].csv'"),
+    ).toEqual([["report[1].csv", true]]);
+  });
+});

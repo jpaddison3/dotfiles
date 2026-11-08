@@ -158,14 +158,16 @@ export function buildContext(
   ) {
     throw new AwaitingInputError("A new input is awaiting provider acceptance");
   }
-  const human = requests
-    .filter(
-      (e) =>
-        accepted.has(e.data.requestId) &&
-        e.data.initiator === "user" &&
-        e.data.senderThreadId === null,
-    )
-    .slice(-12);
+  const human = requests.filter(
+    (e) =>
+      accepted.has(e.data.requestId) &&
+      e.data.initiator === "user" &&
+      e.data.senderThreadId === null,
+  );
+  // Every accepted human request is kept, however old: a standing reservation
+  // ("every permission choice in this thread is mine") must not expire because
+  // newer requests arrived. Long histories hit the 96 KiB envelope or the
+  // 1,000-event history budget instead, and both leave the card pending.
   const visibleRequest = (
     e: Extract<Event, { type: "client/turn/requested" }>,
   ) => {
@@ -196,7 +198,6 @@ export function buildContext(
         e.data.initiator === "user" &&
         e.data.senderThreadId === null,
     )
-    .slice(-12)
     .map(visibleRequest);
   if (!userRequests.length || !userRequests.at(-1)?.text.trim())
     throw new Error("No authenticated human request in recent context");
@@ -272,15 +273,10 @@ export async function readContext(
       signal,
     });
     events = [...batch].reverse().concat(events);
-    const humanCount = events.filter(
-      (e) =>
-        e.type === "client/turn/requested" &&
-        e.data.initiator === "user" &&
-        e.data.senderThreadId === null,
-    ).length;
+    // Read back to the start of history so no older human restriction is lost.
     // One end probe also handles an exact 1,000-record history at the budget boundary.
     let complete = batch.length < 100;
-    if (!complete && humanCount < 12 && page === 9) {
+    if (!complete && page === 9) {
       const probe = await sdk.threads.events.list({
         threadId: interaction.threadId,
         types: AUTHORITY_TYPES,
@@ -291,7 +287,7 @@ export async function readContext(
       });
       complete = probe.length === 0;
     }
-    if (complete || humanCount >= 12) {
+    if (complete) {
       const evidence = await sdk.threads.events.list({
         threadId: interaction.threadId,
         types: EVIDENCE_TYPES,

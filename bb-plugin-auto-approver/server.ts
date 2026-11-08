@@ -126,17 +126,17 @@ export default function plugin(bb: BbPluginApi) {
             environment: {
               type: "string",
               description:
-                "Human-supplied trusted services, accounts/workspaces and audiences; no secrets (max 8,000 bytes)",
+                "Human-supplied trusted services, accounts/workspaces and audiences; no secrets (max 8,000 bytes). Kept from the thread's current setting when omitted; pass '' to clear",
             },
             reviewer: {
               type: "string",
-              default: "lmstudio/qwen3.8-27b-mlx",
-              description: "LM Studio model ID (lmstudio/ prefix is optional)",
+              description:
+                "LM Studio model ID (lmstudio/ prefix is optional); default lmstudio/qwen3.8-27b-mlx, or the thread's current setting",
             },
             endpoint: {
               type: "string",
-              default: "http://127.0.0.1:1234/v1",
-              description: "Loopback LM Studio OpenAI endpoint; no redirects",
+              description:
+                "Loopback LM Studio OpenAI endpoint, no redirects; default http://127.0.0.1:1234/v1, or the thread's current setting",
             },
             observe: {
               type: "boolean",
@@ -146,8 +146,8 @@ export default function plugin(bb: BbPluginApi) {
               type: "integer",
               min: 1000,
               max: 180000,
-              default: 180000,
-              description: "Inference deadline, 1,000–120,000 milliseconds",
+              description:
+                "Inference deadline, 1,000–180,000 milliseconds; default 180,000, or the thread's current setting",
             },
           },
           async run(input) {
@@ -157,14 +157,25 @@ export default function plugin(bb: BbPluginApi) {
               throw new Error("Only acp-opencode threads are supported");
             if (thread.archivedAt || thread.deletedAt)
               throw new Error("Unarchive this thread before enabling review");
+            // Re-enabling (for example observe -> automatic) keeps settings the
+            // human doesn't repeat, so observations keep predicting live behavior.
+            // Only --observe resets: omitting it means automatic approval.
+            const current = store.config(threadId);
             const config = parseConfig({
               threadId,
-              reviewer: input.options.reviewer,
-              endpoint: input.options.endpoint,
+              reviewer:
+                input.options.reviewer ??
+                current?.reviewer ??
+                "lmstudio/qwen3.8-27b-mlx",
+              endpoint:
+                input.options.endpoint ??
+                current?.endpoint ??
+                "http://127.0.0.1:1234/v1",
               observe: input.options.observe ?? false,
-              timeoutMs: input.options["timeout-ms"],
+              timeoutMs:
+                input.options["timeout-ms"] ?? current?.timeoutMs ?? 180000,
               revision: randomUUID(),
-              environment: input.options.environment,
+              environment: input.options.environment ?? current?.environment,
             });
             engine.cancel(threadId);
             db.prepare(

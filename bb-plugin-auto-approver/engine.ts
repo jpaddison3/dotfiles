@@ -35,6 +35,7 @@ export interface Store {
   put(record: Record): void;
   forget(threadId: string): void;
 }
+const MAX_FACT_CHANGES = 3;
 const RECOVERABLE_STATES = new Set([
   "reviewing",
   "waiting-input",
@@ -87,6 +88,7 @@ export class Engine {
     }
   }
   private pending: string[] = [];
+  private factChanges = new Map<string, number>();
   private jobs = new Map<
     string,
     { promise: Promise<void>; resolve: () => void; controller: AbortController }
@@ -262,6 +264,9 @@ export class Engine {
       this.waits.delete(interaction.id);
       const snapshot = await readContext(this.sdk, interaction, signal);
       if (config.environment) snapshot.input.environment = config.environment;
+      // The preflight needs only human context and the operation; run it before
+      // file reads and visibility checks that would be wasted on a manual card.
+      requireAutomaticReview(snapshot.input);
       const disclosureFacts = await this.inspect(
         this.sdk,
         interaction,
@@ -271,10 +276,9 @@ export class Engine {
       signal.throwIfAborted();
       if (disclosureFacts) snapshot.input.disclosureFacts = disclosureFacts;
       if (Buffer.byteLength(JSON.stringify(snapshot.input)) > MAX_CONTEXT_BYTES)
-        throw new Error(
-          "Review context including disclosure facts exceeds 96 KiB",
+        throw new ManualApprovalRequiredError(
+          "Review context including disclosure facts exceeds 96 KiB. Retrying will not help; resolve the card manually.",
         );
-      requireAutomaticReview(snapshot.input);
       save("reviewing", "Review started");
       readingSdk = false;
       const decision = await this.infer(config, snapshot.input, signal);
@@ -297,12 +301,25 @@ export class Engine {
       );
       if (this.stopped) return;
       if (digest(latestFacts ?? null) !== digest(disclosureFacts ?? null)) {
+        // A growing file or a flapping visibility check would otherwise re-run
+        // inference on every sweep and starve the thread's other approvals.
+        const changes = (this.factChanges.get(interaction.id) ?? 0) + 1;
+        if (changes >= MAX_FACT_CHANGES) {
+          this.factChanges.delete(interaction.id);
+          save(
+            "failed",
+            `Outbound data or destination facts changed during ${changes} reviews in a row; resolve manually, or retry once they are stable`,
+          );
+          return;
+        }
+        this.factChanges.set(interaction.id, changes);
         save(
           "pending-review",
           "Outbound data or destination facts changed during review",
         );
         return;
       }
+      this.factChanges.delete(interaction.id);
       // Do not use a cached permission, thread, context or enable flag after inference.
       const latestThread = await this.sdk.threads.get({
         threadId: interaction.threadId,

@@ -430,3 +430,41 @@ it("pauses a large failed paste before building any inference envelope", async (
   );
   expect(harness.callsTo("threads.events.list")).toHaveLength(0);
 });
+it("keeps a standing reservation and rejected restrictions after many newer human requests", async () => {
+  const reservation = "Every permission choice in this thread is mine.";
+  const history: Event[] = [
+    request(1, "standing", reservation),
+    accepted(2, "standing"),
+  ];
+  let seq = 3;
+  for (let i = 0; i < 14; i++) {
+    history.push(request(seq++, `rejected${i}`, `Rejected restriction ${i}`));
+    history.push({
+      seq: seq++,
+      type: "client/turn/rejected",
+      scope: { kind: "thread" },
+      data: {
+        requestId: `rejected${i}`,
+        reason: "delivery failed",
+        message: "not delivered",
+      },
+    } as Event);
+  }
+  for (let i = 0; i < 13; i++) {
+    history.push(
+      request(seq++, `r${i}`, `Keep investigating src/parser.ts ${i}`),
+    );
+    history.push(accepted(seq++, `r${i}`));
+  }
+  // The current turn's request must be the last accepted one.
+  const last = history.at(-2)!;
+  if (last.type === "client/turn/requested") last.data.requestId = "creq1";
+  const tail = history.at(-1)!;
+  if (tail.type === "turn/input/accepted") tail.data.clientRequestId = "creq1";
+  const { sdk } = sdkFor(() => history);
+  const { input } = await readContext(sdk, interaction(), signal());
+  expect(input.userRequests).toHaveLength(14);
+  expect(input.userRequests[0].text).toBe(reservation);
+  expect(input.rejectedHumanRequests).toHaveLength(14);
+  expect(JSON.stringify(input.recentEvidence)).not.toContain(reservation);
+});

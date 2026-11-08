@@ -148,6 +148,57 @@ describe("authorization lifecycle", () => {
     await s.engine.scan("thr_test");
     expect(s.resolve).toHaveBeenCalledOnce();
   });
+  it("stops re-running inference when facts keep changing and needs an explicit retry", async () => {
+    let calls = 0;
+    const inspect = vi.fn(async () => ({
+      source: "harness-read-only" as const,
+      files: [],
+      repositories: [],
+      limitations: [`version${++calls}`],
+    }));
+    const s = setup(undefined, inspect);
+    for (let i = 0; i < 2; i++) {
+      await s.engine.scan("thr_test");
+      expect(s.store.get("int_test")?.state).toBe("pending-review");
+    }
+    await s.engine.scan("thr_test");
+    expect(s.store.get("int_test")?.state).toBe("failed");
+    await s.engine.scan("thr_test");
+    expect(s.infer).toHaveBeenCalledTimes(3);
+    expect(s.resolve).not.toHaveBeenCalled();
+  });
+  it("leaves a context made oversized by disclosure facts for the human without a futile retry", async () => {
+    const inspect = vi.fn(async () => ({
+      source: "harness-read-only" as const,
+      files: [],
+      repositories: [],
+      limitations: ["x".repeat(100 * 1024)],
+    }));
+    const s = setup(undefined, inspect);
+    await s.engine.scan("thr_test");
+    expect(s.infer).not.toHaveBeenCalled();
+    expect(s.store.get("int_test")).toMatchObject({
+      state: "abstained",
+      rationale: expect.stringContaining("Retrying will not help"),
+    });
+  });
+  it("runs the manual-language preflight before gathering disclosure facts", async () => {
+    const inspect = vi.fn(async () => undefined);
+    const s = setup(undefined, inspect);
+    const h = events();
+    if (h[0].type === "client/turn/requested")
+      h[0].data.input = [
+        {
+          type: "text",
+          text: "Run tests, but I will approve manually.",
+          mentions: [],
+        },
+      ];
+    s.setHistory(h);
+    await s.engine.scan("thr_test");
+    expect(inspect).not.toHaveBeenCalled();
+    expect(s.store.get("int_test")?.state).toBe("abstained");
+  });
   it("does not start inference if cancellation happens while gathering facts", async () => {
     let release!: () => void;
     const inspect = vi.fn(async () => {
@@ -399,6 +450,46 @@ describe("real plugin harness", () => {
     expect(
       JSON.parse((await harness.behavior.runCli(["status"])).stdout!).enabled,
     ).toEqual([]);
+    await harness.lifecycle.dispose();
+  });
+  it("keeps unrepeated settings when switching from observation to automatic approval", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "auto-approver",
+      sdk: {
+        threads: {
+          get: async () =>
+            makeThreadResponse({ id: "thr_test", providerId: "acp-opencode" }),
+        },
+      },
+    });
+    await plugin(bb);
+    await harness.behavior.runCli([
+      "enable",
+      "thr_test",
+      "--observe",
+      "--environment",
+      "Private tenant acme on api.example.com",
+      "--endpoint",
+      "http://127.0.0.1:4321/v1",
+      "--timeout-ms",
+      "60000",
+    ]);
+    await harness.behavior.runCli(["enable", "thr_test"]);
+    const [live] = JSON.parse(
+      (await harness.behavior.runCli(["status"])).stdout!,
+    ).enabled;
+    expect(live).toMatchObject({
+      observe: false,
+      environment: "Private tenant acme on api.example.com",
+      endpoint: "http://127.0.0.1:4321/v1",
+      timeoutMs: 60000,
+      reviewer: "lmstudio/qwen3.8-27b-mlx",
+    });
+    await harness.behavior.runCli(["enable", "thr_test", "--environment", ""]);
+    const [cleared] = JSON.parse(
+      (await harness.behavior.runCli(["status"])).stdout!,
+    ).enabled;
+    expect(cleared).not.toHaveProperty("environment");
     await harness.lifecycle.dispose();
   });
   it("uses only public SDK imports", async () => {

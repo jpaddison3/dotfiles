@@ -65,7 +65,8 @@ export function referenceWords(command: string): Word[][] {
     }
     started = true;
     text += c;
-    if ("$`*?~{}".includes(c)) literal = false;
+    // Bracket patterns are globs too: report[1].csv can expand to report1.csv.
+    if ("$`*?~{}[]".includes(c)) literal = false;
   }
   if (quote) literal = false;
   word();
@@ -89,11 +90,29 @@ export function disclosureReferences(input: ReviewInput): References {
   for (const words of segments) {
     if (["cd", "pushd", "popd", "chdir"].includes(words[0].text))
       directoryChanges++;
+    const program = posix.basename(words[0].text);
+    const ghApi = program === "gh" && words[1]?.text === "api";
+    // Short flags mean different things per program: -T is curl's upload, but
+    // ssh/cp/sort/tar use it for other things; -F is gh's --body-file/--notes-file
+    // outside gh api, and a key=@file field or curl form part elsewhere.
+    const fileFlags = [
+      "--body-file",
+      "--notes-file",
+      ...(program === "curl" ? ["--upload-file", "-T"] : []),
+      ...(program === "gh" && !ghApi ? ["-F"] : []),
+      ...(ghApi ? ["--input"] : []),
+    ];
     for (let i = 0; i < words.length; i++) {
       const w = words[i];
-      const fileOption = /^(?:--body-file|--upload-file|-T)(?:=(.*))?$/u.exec(
-        w.text,
+      const flag = fileFlags.find(
+        (f) => w.text === f || w.text.startsWith(`${f}=`),
       );
+      const fileOption = flag
+        ? [
+            w.text,
+            w.text.includes("=") ? w.text.slice(flag.length + 1) : undefined,
+          ]
+        : null;
       if (fileOption) {
         files.push(
           fileOption[1] !== undefined
@@ -115,12 +134,25 @@ export function disclosureReferences(input: ReviewInput): References {
             : words[++i];
         if (argument?.text.startsWith("@"))
           files.push({ ...argument, text: argument.text.slice(1) });
+      } else if (/^--data-urlencode(?:=|$)/u.test(w.text)) {
+        // curl: content, name=content, @file, or name@file.
+        const argument = w.text.includes("=")
+          ? {
+              text: w.text.slice("--data-urlencode=".length),
+              literal: w.literal,
+            }
+          : words[++i];
+        const path = argument && /^[^=@]*@(.+)$/u.exec(argument.text);
+        if (path) files.push({ text: path[1], literal: argument!.literal });
       } else if (
-        ["--form", "-F"].includes(w.text) ||
-        /^(?:--form|-F)=/u.test(w.text)
+        ["--form", "-F", "--field"].includes(w.text) ||
+        /^(?:--form|-F|--field)=/u.test(w.text)
       ) {
         const argument = w.text.includes("=")
-          ? { text: w.text.replace(/^(?:--form|-F)=/u, ""), literal: w.literal }
+          ? {
+              text: w.text.replace(/^(?:--form|-F|--field)=/u, ""),
+              literal: w.literal,
+            }
           : words[++i];
         const path =
           argument && /^[^=]+=(@|<)([^;]+)(?:;.*)?$/u.exec(argument.text);
