@@ -73,6 +73,24 @@ export function referenceWords(command: string): Word[][] {
   return commands.filter((c) => c.length);
 }
 
+// Skip leading NAME=value assignments and simple wrappers (env, sudo, command,
+// exec, nohup, time) so /opt/homebrew/bin/gh or sudo curl is still recognized.
+const WRAPPERS = new Set(["env", "sudo", "command", "exec", "nohup", "time"]);
+const WRAPPER_ARGUMENT_FLAGS = new Set(["-u", "-g", "-C", "-S", "-p"]);
+function programIndex(words: Word[]): number {
+  let i = 0;
+  while (i < words.length) {
+    const text = words[i].text;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(text)) i++;
+    else if (WRAPPERS.has(posix.basename(text))) {
+      i++;
+      while (i < words.length && words[i].text.startsWith("-"))
+        i += WRAPPER_ARGUMENT_FLAGS.has(words[i].text) ? 2 : 1;
+    } else break;
+  }
+  return i;
+}
+
 type References = {
   files: Word[];
   repositories: string[];
@@ -90,8 +108,9 @@ export function disclosureReferences(input: ReviewInput): References {
   for (const words of segments) {
     if (["cd", "pushd", "popd", "chdir"].includes(words[0].text))
       directoryChanges++;
-    const program = posix.basename(words[0].text);
-    const ghApi = program === "gh" && words[1]?.text === "api";
+    const start = programIndex(words);
+    const program = posix.basename(words[start]?.text ?? "");
+    const ghApi = program === "gh" && words[start + 1]?.text === "api";
     // Short flags mean different things per program: -T is curl's upload, but
     // ssh/cp/sort/tar use it for other things; -F is gh's --body-file/--notes-file
     // outside gh api, and a key=@file field or curl form part elsewhere.
@@ -132,7 +151,8 @@ export function disclosureReferences(input: ReviewInput): References {
           value !== undefined
             ? { text: value, literal: w.literal }
             : words[++i];
-        if (argument?.text.startsWith("@"))
+        // curl sends --data-raw literally; its leading @ never names a file.
+        if (!w.text.startsWith("--data-raw") && argument?.text.startsWith("@"))
           files.push({ ...argument, text: argument.text.slice(1) });
       } else if (/^--data-urlencode(?:=|$)/u.test(w.text)) {
         // curl: content, name=content, @file, or name@file.
@@ -159,7 +179,7 @@ export function disclosureReferences(input: ReviewInput): References {
         if (path) files.push({ text: path[2], literal: argument!.literal });
       }
     }
-    if (words[0].text !== "gh") continue;
+    if (program !== "gh") continue;
     // Pin the host: a bare owner/repo may be redirected by GH_HOST on the
     // execution host, which need not be the BB server host.
     for (let i = 1; i < words.length; i++) {

@@ -140,7 +140,13 @@ export default function plugin(bb: BbPluginApi) {
             },
             observe: {
               type: "boolean",
-              description: "Record proposed decisions without approving",
+              description:
+                "Record proposed decisions without approving; stays on until --live",
+            },
+            live: {
+              type: "boolean",
+              description:
+                "Switch an observing thread to automatic approval (required to leave observation)",
             },
             "timeout-ms": {
               type: "integer",
@@ -159,7 +165,10 @@ export default function plugin(bb: BbPluginApi) {
               throw new Error("Unarchive this thread before enabling review");
             // Re-enabling (for example observe -> automatic) keeps settings the
             // human doesn't repeat, so observations keep predicting live behavior.
-            // Only --observe resets: omitting it means automatic approval.
+            // Observation is sticky too: leaving it takes an explicit --live, so
+            // re-enabling to change one setting never starts live approval.
+            if (input.options.live && input.options.observe)
+              throw new Error("Pass either --observe or --live, not both");
             const current = store.config(threadId);
             const config = parseConfig({
               threadId,
@@ -171,7 +180,10 @@ export default function plugin(bb: BbPluginApi) {
                 input.options.endpoint ??
                 current?.endpoint ??
                 "http://127.0.0.1:1234/v1",
-              observe: input.options.observe ?? false,
+              observe: input.options.live
+                ? false
+                : // An omitted boolean flag arrives as false, not undefined.
+                  input.options.observe === true || (current?.observe ?? false),
               timeoutMs:
                 input.options["timeout-ms"] ?? current?.timeoutMs ?? 180000,
               revision: randomUUID(),

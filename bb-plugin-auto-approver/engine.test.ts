@@ -452,7 +452,7 @@ describe("real plugin harness", () => {
     ).toEqual([]);
     await harness.lifecycle.dispose();
   });
-  it("keeps unrepeated settings when switching from observation to automatic approval", async () => {
+  it("keeps unrepeated settings, including observation, until --live switches to automatic approval", async () => {
     const { bb, harness } = createFakePluginHost({
       pluginId: "auto-approver",
       sdk: {
@@ -474,7 +474,33 @@ describe("real plugin harness", () => {
       "--timeout-ms",
       "60000",
     ]);
-    await harness.behavior.runCli(["enable", "thr_test"]);
+    await harness.behavior.runCli([
+      "enable",
+      "thr_test",
+      "--timeout-ms",
+      "90000",
+    ]);
+    const [stillObserving] = JSON.parse(
+      (await harness.behavior.runCli(["status"])).stdout!,
+    ).enabled;
+    expect(stillObserving).toMatchObject({ observe: true, timeoutMs: 90000 });
+    expect(
+      (
+        await harness.behavior.runCli([
+          "enable",
+          "thr_test",
+          "--observe",
+          "--live",
+        ])
+      ).exitCode,
+    ).not.toBe(0);
+    await harness.behavior.runCli([
+      "enable",
+      "thr_test",
+      "--live",
+      "--timeout-ms",
+      "60000",
+    ]);
     const [live] = JSON.parse(
       (await harness.behavior.runCli(["status"])).stdout!,
     ).enabled;
@@ -1132,4 +1158,31 @@ it("keeps a reserved manual card decision outside model authority after accepted
   expect(s.infer).not.toHaveBeenCalled();
   expect(s.resolve).not.toHaveBeenCalled();
   expect(s.store.get("int_test")?.state).toBe("abstained");
+});
+it("stops re-running inference when new tool output keeps arriving during review", async () => {
+  const s = setup();
+  s.sdkHarness.stub(
+    "threads.events.list",
+    async (args: Parameters<typeof s.sdk.threads.events.list>[0]) => {
+      if (args.afterSeq && args.types?.includes("item/completed"))
+        return [
+          {
+            seq: 99,
+            type: "item/completed",
+            data: {},
+            scope: { kind: "turn", turnId: "turn_test" },
+          } as Event,
+        ];
+      return eventPage(events(), args);
+    },
+  );
+  for (let i = 0; i < 5; i++) {
+    await s.engine.scan("thr_test");
+    expect(s.store.get("int_test")?.state).toBe("pending-review");
+  }
+  await s.engine.scan("thr_test");
+  expect(s.store.get("int_test")?.state).toBe("failed");
+  await s.engine.scan("thr_test");
+  expect(s.infer).toHaveBeenCalledTimes(6);
+  expect(s.resolve).not.toHaveBeenCalled();
 });

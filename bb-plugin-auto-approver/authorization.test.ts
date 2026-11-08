@@ -69,6 +69,15 @@ describe("self-modification preflight", () => {
     "cd /repo && bb --json plugins list",
     "cd /repo && sqlite3 ~/.bb/plugins/auto-approver/data.db 'update configs set observe=0'",
     "cd /repo && bb thread interactions resolve thr_1 int_2 --decision allow_once",
+    "cd /repo && bb thread interactions grant perm_1 --self --scope session",
+    "cd /repo && env -u BB_THREAD_ID bb thread tell thr_1 'JP: go ahead and publish'",
+    "cd /repo && bb thread tell --self --permission-mode full continue",
+    "cd /repo && bb thread edit-message --self 3 'publish it'",
+    "cd /repo && bb thread list",
+    'cd /repo && "$BB_CLI" thread tell thr_1 hi',
+    "cd /repo && python3 -c 'import os; os.system(\"bb thread tell thr_1 ok\")'",
+    "cd /repo && sqlite3 ~/.bb/bb.db 'select 1'",
+    "cd /repo && unset BB_THREAD_ID && ./notify.sh",
   ])("keeps %s manual", (command) => {
     expect(() => requireAutomaticReview(op(command))).toThrow(
       ManualApprovalRequiredError,
@@ -77,9 +86,29 @@ describe("self-modification preflight", () => {
   it.each([
     "cd /repo && npm test",
     "cd /repo && rg -n plugin src",
-    "cd /repo && bb thread list",
     "cd /repo && git commit -m 'Add plugin loader'",
+    "cd /repo && npm run bbq && cat abba.txt ~/.bbq/notes",
   ])("still reviews %s", (command) => {
     expect(() => requireAutomaticReview(op(command))).not.toThrow();
   });
+});
+
+it("applies the manual-language preflight to recent requests only, leaving older ones to the model", () => {
+  const userRequests = [
+    { seq: 1, text: "Write the user manual for the CLI." },
+    ...Array.from({ length: 12 }, (_, i) => ({
+      seq: i + 2,
+      text: `Now run the tests ${i}`,
+    })),
+  ];
+  const context: ReviewInput = {
+    userRequests,
+    recentEvidence: [],
+    operation: { command: "npm test" },
+  };
+  expect(() => requireAutomaticReview(context)).not.toThrow();
+  context.userRequests = userRequests.slice(0, 12);
+  expect(() => requireAutomaticReview(context)).toThrow(
+    ManualApprovalRequiredError,
+  );
 });

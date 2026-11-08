@@ -1,3 +1,4 @@
+import { ManualApprovalRequiredError } from "./authorization.js";
 import { createHash } from "node:crypto";
 import type { PluginBbSdk } from "@get-bb/plugin-sdk";
 import { commandContext } from "./operation.js";
@@ -246,8 +247,8 @@ export function buildContext(
     operation: interaction.payload,
   };
   if (Buffer.byteLength(JSON.stringify(input)) > MAX_CONTEXT_BYTES)
-    throw new Error(
-      "Context exceeds 96 KiB; leaving request pending without truncating human authority or operation",
+    throw new ManualApprovalRequiredError(
+      "Context exceeds 96 KiB; leaving request pending without truncating human authority or operation. Retrying will not help.",
     );
   return input;
 }
@@ -310,8 +311,8 @@ export async function readContext(
     }
     beforeSeq = String(Math.min(...batch.map((e) => e.seq)));
   }
-  throw new Error(
-    "Authorization history cannot be recovered within 1,000 submission/acceptance events",
+  throw new ManualApprovalRequiredError(
+    "Authorization history cannot be recovered within 1,000 submission/acceptance events. Retrying will not help; resolve the card manually.",
   );
 }
 

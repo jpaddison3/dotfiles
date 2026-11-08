@@ -36,6 +36,7 @@ export interface Store {
   forget(threadId: string): void;
 }
 const MAX_FACT_CHANGES = 3;
+const MAX_EVIDENCE_CHANGES = 6;
 const RECOVERABLE_STATES = new Set([
   "reviewing",
   "waiting-input",
@@ -89,6 +90,7 @@ export class Engine {
   }
   private pending: string[] = [];
   private factChanges = new Map<string, number>();
+  private evidenceChanges = new Map<string, number>();
   private jobs = new Map<
     string,
     { promise: Promise<void>; resolve: () => void; controller: AbortController }
@@ -339,12 +341,27 @@ export class Engine {
       }
       if (this.stopped) return;
       if (changed) {
+        if (changed === "evidence") {
+          // Busy parallel tools can keep producing evidence; stop re-running
+          // inference on this card every sweep after a few attempts.
+          const changes = (this.evidenceChanges.get(interaction.id) ?? 0) + 1;
+          if (changes >= MAX_EVIDENCE_CHANGES) {
+            this.evidenceChanges.delete(interaction.id);
+            save(
+              "failed",
+              `New tool output arrived during ${changes} reviews in a row; resolve manually, or retry once the thread is quieter`,
+            );
+            return;
+          }
+          this.evidenceChanges.set(interaction.id, changes);
+        }
         save(
           changed === "input" ? "waiting-input" : "pending-review",
           "New conversation context arrived during review",
         );
         return;
       }
+      this.evidenceChanges.delete(interaction.id);
       const latest = await this.sdk.threads.interactions.get({
         threadId: interaction.threadId,
         interactionId: interaction.id,
