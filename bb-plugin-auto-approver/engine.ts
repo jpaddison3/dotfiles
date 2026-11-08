@@ -11,10 +11,15 @@ import {
   AwaitingInputError,
   AUTHORITY_TYPES,
   hasQueuedHumanInput,
+  MAX_CONTEXT_BYTES,
 } from "./context.js";
 import { commandContext, MissingOperationContextError } from "./operation.js";
 import { review } from "./reviewer.js";
 import type { Config, Decision, Interaction, ReviewInput } from "./types.js";
+import {
+  collectDisclosureFacts,
+  type DisclosureInspector,
+} from "./disclosure.js";
 export type Record = {
   id: string;
   threadId: string;
@@ -103,6 +108,7 @@ export class Engine {
       input: ReviewInput,
       signal: AbortSignal,
     ) => Promise<Decision> = review,
+    private inspect: DisclosureInspector = collectDisclosureFacts,
   ) {}
   cancel(threadId: string) {
     this.warnings.delete(threadId);
@@ -255,6 +261,19 @@ export class Engine {
       }
       this.waits.delete(interaction.id);
       const snapshot = await readContext(this.sdk, interaction, signal);
+      if (config.environment) snapshot.input.environment = config.environment;
+      const disclosureFacts = await this.inspect(
+        this.sdk,
+        interaction,
+        snapshot.input,
+        signal,
+      );
+      signal.throwIfAborted();
+      if (disclosureFacts) snapshot.input.disclosureFacts = disclosureFacts;
+      if (Buffer.byteLength(JSON.stringify(snapshot.input)) > MAX_CONTEXT_BYTES)
+        throw new Error(
+          "Review context including disclosure facts exceeds 96 KiB",
+        );
       requireAutomaticReview(snapshot.input);
       save("reviewing", "Review started");
       readingSdk = false;
@@ -268,6 +287,20 @@ export class Engine {
       }
       if (decision.decision !== "approve") {
         save("abstained", decision.rationale);
+        return;
+      }
+      const latestFacts = await this.inspect(
+        this.sdk,
+        interaction,
+        snapshot.input,
+        signal,
+      );
+      if (this.stopped) return;
+      if (digest(latestFacts ?? null) !== digest(disclosureFacts ?? null)) {
+        save(
+          "pending-review",
+          "Outbound data or destination facts changed during review",
+        );
         return;
       }
       // Do not use a cached permission, thread, context or enable flag after inference.

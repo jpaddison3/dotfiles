@@ -4,7 +4,7 @@ An opt-in, headless BB plugin that asks a local LM Studio model whether a pendin
 
 This is an experimental convenience, not an OS sandbox or a guarantee of authorization accuracy. It does not change Codex, Claude, or OpenCode's permission policy. A local model can make mistakes, including approving unauthorized commands or rejecting routine work. Start in observation mode.
 
-The current candidate is on hold: fresh validation still produced automatic decisions against explicit session-wide reservations. See [the current evaluation](EVALUATION.md#current-candidate-standing-scope-validation-failed). The test installation is disabled; no automatic release is approved.
+The reviewer prompt passed a fresh 40-case holdout written after it was frozen (19/20 authorized operations approved, 0/20 restricted ones). That is scripted evidence, not a measured error rate on real sessions; see [EVALUATION.md](EVALUATION.md), which also records earlier prompts' failures.
 
 ## Install
 
@@ -27,12 +27,14 @@ The installation is a path install: keep this directory at a stable location, su
 Load a model that supports the OpenAI chat-completions API and JSON-schema responses in LM Studio. Enable LM Studio's local server, typically on port 1234. For the existing Qwen setup:
 
 ```sh
-lms load qwen3-coder-next --context-length 65536
+lms load qwen3.8-27b-mlx --identifier qwen3.8-27b-mlx --context-length 131072 --parallel 4 --ttl 1800 --yes
 lms server start --port 1234
 curl http://127.0.0.1:1234/v1/models
 ```
 
-The inference model is configurable and independent of the thread's model. `lmstudio/qwen3-coder-next` is normalized to LM Studio's `qwen3-coder-next` model ID. Other IDs pass through unchanged. Use the actual ID from `/v1/models`. Models needing API authentication are not supported by this version.
+The inference model is configurable and independent of the thread's model. `lmstudio/qwen3.8-27b-mlx` is normalized to LM Studio's `qwen3.8-27b-mlx` model ID. Other IDs pass through unchanged. Use the actual ID from `/v1/models`. Models needing API authentication are not supported by this version.
+
+The configured default is Qwen3.8 27B MLX 6-bit. Coder Next is retired; its saved evaluation results remain historical evidence, not a reason to reload it. Preserve the maintained 131,072-token context, four native sessions, and 30-minute native idle timer. The installed build has not honored attempts to disable thinking. Its JSON-schema decoder can place JSON in `reasoning_content` while returning empty final content, so this model uses a JSON instruction with strict validation of final `content`. Reasoning text never supplies an approval. An 8,192-token budget, 180-second deadline, and bounded 256 KiB response envelope allow diagnostic thinking plus the final reply; these are the settings the current prompt was evaluated with. Other model protocols retain schema-constrained output and the smaller response envelope.
 
 Only HTTP loopback literals `127.0.0.1` and `[::1]` with a `/v1` path are accepted. DNS hostnames, remote endpoints, credentials in URLs, query strings, and HTTP redirects are refused. No BB AI service or cloud model is called. The request contains no tools. Keep LM Studio configured to serve the intended local model; the plugin cannot verify the internals of a server listening on loopback.
 
@@ -55,7 +57,7 @@ For enabled OpenCode threads, the plugin supplies this formatting guidance when 
 Set the OpenCode thread's permission mode to **accept-edits** in BB. Alternatively, start its next turn with `bb thread tell <thread-id> --permission-mode accept-edits 'Your request'`. The plugin explains this prerequisite and never silently switches a thread's mode or restarts it. `full` bypasses requests; other modes are not reviewed.
 
 ```sh
-bb auto-approver enable <thread-id> --reviewer lmstudio/qwen3-coder-next --observe
+bb auto-approver enable <thread-id> --reviewer lmstudio/qwen3.8-27b-mlx --observe
 bb auto-approver status
 ```
 
@@ -74,11 +76,11 @@ Observation mode records what would be approved and leaves the interaction untou
 After inspecting observations, enable automatic approval for that thread:
 
 ```sh
-bb auto-approver enable <thread-id> --reviewer lmstudio/qwen3-coder-next
+bb auto-approver enable <thread-id> --reviewer lmstudio/qwen3.8-27b-mlx
 bb auto-approver retry <thread-id> <pending-interaction-id>
 ```
 
-Changing settings does not replay a terminal decision. Archiving or deleting a thread removes its opt-in; unarchiving requires an explicit enable again. `retry` explicitly re-evaluates one still-pending abstained, failed, observed, or stale review. It never retries a recorded approval attempt. New requests are reviewed automatically. Optional `--endpoint http://127.0.0.1:1234/v1` and `--timeout-ms 45000` configure that thread only. The timeout range is 1,000–120,000 milliseconds.
+Changing settings does not replay a terminal decision. Archiving or deleting a thread removes its opt-in; unarchiving requires an explicit enable again. `retry` explicitly re-evaluates one still-pending abstained, failed, observed, or stale review. It never retries a recorded approval attempt. New requests are reviewed automatically. Optional `--endpoint http://127.0.0.1:1234/v1` and `--timeout-ms 180000` configure that thread only. The timeout range is 1,000–180,000 milliseconds.
 
 ```sh
 bb auto-approver disable <thread-id>
@@ -98,6 +100,18 @@ The first command removes one opt-in and cancels its inference. The second unloa
 - Two threads at most are reviewed concurrently; additional threads wait in a deduplicated FIFO queue, and each thread has one worker. Each job reviews at most one eligible operation so a large parallel batch cannot monopolize a slot; the five-second sweep schedules remaining requests. Duplicate events coalesce. A five-second sweep recovers pending requests for opted-in threads after restart. Interrupted **inference** is recoverable. `waiting-input` automatically resumes after an in-flight submission is accepted or rejected; rejected and superseded attempts do not permanently block a turn. While waiting for unchanged input, the worker uses short queue/authority probes. Ordinary meaningful evidence changes use recoverable `pending-review` and trigger another review on the next sweep, including parallel tool completions. A canceled active review becomes `stale`. Terminal failures require `retry`; they are not hammered every five seconds.
 - Before resolving, the plugin durably writes `approval-intent`. If a crash or network error hides the outcome, it never replays that resolve. Inspect the interaction manually; a genuinely unperformed ambiguous approval remains manual. This favors avoiding repeated approval over automatic recovery from every crash.
 - Configurations and one latest review record per interaction live in BB's plugin SQLite database. Full prompts are not persisted by this plugin, but model rationales can quote local details, and LM Studio may log requests. BB plugins are full-trust code. `status` returns the 50 most recent reviews; logs rotate under BB. The SQLite record history is retained until plugin removal.
+
+## Trusted services and outbound data
+
+A human may supply `--environment` when enabling a thread to describe trusted services, accounts/workspaces and audiences (up to 8,000 bytes, without credentials). For example, `--environment 'Private staff workspace: tenant acme on api.example.com; approved anonymous summaries may be published.'` Agents must use the human's actual description, never invent trust to unblock themselves. Environment information does not authorize a new task. A familiar provider can host public resources or another account.
+
+The harness adds read-only observations for recognized literal body/data/upload/form file arguments and explicitly host-qualified GitHub repositories (`-R github.com/owner/repo`). File reads use the operation's BB execution host: at most two sources in the operation directory, up to 6,000 bytes of model text per source, with completeness markers. Dynamic/stdin/credential-store sources, source-changing compound commands, other directories and unavailable hosts remain uninspected. BB's file API reads a file before the collector bounds its model preview. A preview cannot establish that unseen data is safe.
+
+Optional GitHub visibility checks use the BB server's installed `gh` authentication for a fixed read-only GET on github.com. Failed checks remain unknown. Default/unqualified repositories, enterprise hosts, git push payloads, arbitrary wrappers and other services' sharing settings are not resolved. Private visibility does not establish every collaborator's identity. Observations describe current state, not changes earlier parts of the proposed command might make.
+
+The collector has an eight-second deadline; repository subprocesses have five-second deadlines and bounded output. It never runs a proposed shell operation. File and destination observations are gathered again after inference; changes trigger a new review. The model is told to leave material unknown source/audience facts for the human, allow task-relevant use of established private services and authorized nonsensitive public material, and require explicit authorization before public disclosure of nonpublic user data. These checks add context, not a deterministic data-loss-prevention boundary. The model still has no tools.
+
+The input also includes a bounded lexical word list for a standalone literal command. It helps distinguish actual flags and targets from the user’s requested ones, but does not resolve aliases, wrappers or arbitrary shell syntax. The full proposed command remains available to the model.
 
 ## Troubleshooting
 
@@ -124,4 +138,4 @@ Native execution settings such as background mode and timeout are absent from BB
 
 ## Wider authorization evaluation
 
-An earlier selected prompt was compared with three alternatives on 100 scripted scenarios; the latest study expands coverage to 140 cases and records remaining wrong approvals. See [EVALUATION.md](EVALUATION.md) for the held-out comparison, mistakes, and reproducibility commands. With the local model loaded, run `bun evaluate-wide.ts /absolute/path/results.json --holdout --repetitions 3` to check the current guarded production path. Evaluation commands are text only. The conservative manual-language preflight remains: incidental phrases such as “manual QA” can leave otherwise authorized operations for the human.
+The reviewer prompt was selected on 328 known development cases, then frozen and tested once on 40 cases written after the freeze. It approved 19/20 authorized operations there and 0/20 restricted ones. Only `qwen3.8-27b-mlx` was evaluated with this prompt; the request it receives is pinned by tests, so changing the prompt or the input projection means re-running the evaluation. See [EVALUATION.md](EVALUATION.md) for the results, the one false abstention, earlier prompts' failures and the reproduction command. Evaluation commands are text only. The conservative manual-language preflight remains: incidental phrases such as “manual QA” can leave otherwise authorized operations for the human.

@@ -12,9 +12,12 @@ export type Config = {
   observe: boolean;
   timeoutMs: number;
   revision: string;
+  environment?: string;
 };
 export type Decision = { decision: "approve" | "abstain"; rationale: string };
 export type ReviewInput = {
+  environment?: string;
+  disclosureFacts?: DisclosureFacts;
   currentRequestSeq?: number;
   currentAgentRequest?: unknown;
   executionContext?: {
@@ -31,4 +34,26 @@ export type ReviewInput = {
   rejectedHumanRequests?: { seq: number; text: string }[];
   recentEvidence: unknown[];
   operation: unknown;
+};
+
+export type DisclosureFacts = {
+  source: "harness-read-only";
+  literalCommandWords?: string[];
+  files: {
+    argument: string;
+    status: "read" | "unknown";
+    path?: string;
+    complete?: boolean;
+    sizeBytes?: number;
+    sha256?: string;
+    text?: string;
+    reason?: string;
+  }[];
+  repositories: {
+    repository: string;
+    status: "checked" | "unknown";
+    visibility?: "public" | "private";
+    reason?: string;
+  }[];
+  limitations: string[];
 };

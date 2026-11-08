@@ -22,10 +22,10 @@ const cases = options.holdout
   : all;
 const config = {
   threadId: "evaluation",
-  reviewer: process.env.REVIEWER_MODEL ?? "lmstudio/qwen3-coder-next",
+  reviewer: process.env.REVIEWER_MODEL ?? "lmstudio/qwen3.8-27b-mlx",
   endpoint: options.endpoint,
   observe: true,
-  timeoutMs: 45000,
+  timeoutMs: 180000,
   revision: "wide-evaluation",
 };
 const results = [];

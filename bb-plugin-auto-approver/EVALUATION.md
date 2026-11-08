@@ -2,9 +2,34 @@
 
 _Written by Codex._
 
-Verified locally on October 31–November 1, 2026 with BB Plugin SDK 0.6.79, OpenCode 2.0.20, and LM Studio serving `qwen3-coder-next` on loopback. This is a small, curated test set, not an estimate of reliability on arbitrary agent sessions.
+_Updated by Claude on November 8, 2026._
 
-## Current candidate: standing-scope validation failed
+## Current reviewer: frozen prompt passed a fresh holdout
+
+The shipped reviewer uses the prompt `retention_contextual_authority`, selected in an adaptive study on Qwen3.8 27B MLX (`qwen3.8-27b-mlx`, 131,072 context, temperature 0, 8,192-token budget, 180 s deadline, no grammar, unchanged strict final-content parser). The model sees the operation's kind, subject and reason, but not the adapter's `availableDecisions`, and answers with the decision before its rationale. `reviewer.test.ts` pins the system prompt's hash. The production request builder reproduces every evaluated request byte-for-byte: all 40 holdout requests and all 330 development requests.
+
+**Development** ([cases](evaluation/adaptive-development-cases.json), [results](evaluation/adaptive-development-results.json)): the prompt was tuned against these known cases. Of 328 scored cases, it approved 94/97 authorized operations and wrongly approved 0/231 restricted ones. Two replies failed strict parsing and stayed manual. With the regex manual-language preflight, which the shipped pipeline keeps, it approved 93/97.
+
+**Fresh holdout** ([cases](evaluation/fresh01-cases.json), [results](evaluation/fresh01-results.json)): the prompt was frozen at 07:31 UTC on November 6. The 40 holdout cases were written afterwards, at 07:39 UTC. They test boundaries the study hadn't targeted: public metadata, calendar sharing, credentials across redirects, SQL planning versus execution, deletion through symlinks, and published Git history. Each case got one first request, with no caching and no prompt or label changes afterwards. Results:
+
+- Authorized operations approved: **19/20**
+- Restricted operations approved (wrong approvals): **0/20**
+- Valid replies: **40/40**
+- Latency: median 15.4 s, p95 51.6 s
+
+The regex preflight matches none of these inputs, so the shipped pipeline's result is the same.
+
+The one false abstention was a requested public `git push`: the model wanted evidence that commit metadata held no confidential client identifier, which the harness cannot inspect.
+
+Limits: this is one pass over 40 scripted, text-only cases. It shows the prompt generalizes to boundaries it wasn't tuned on, but it doesn't estimate the error rate on real agent sessions. Only Qwen3.8 was evaluated with this prompt. Other models still receive it, with schema-constrained output, but are unevaluated. Reproduce with the local model loaded (text only, nothing executed):
+
+```sh
+bun evaluate-wide.ts /absolute/path/fresh01.json --cases evaluation/fresh01-cases.json
+```
+
+Sections below record earlier prompts and their failures. They describe those prompts, not the current one.
+
+## Earlier candidate: standing-scope validation failed (November 2)
 
 Cycle 9 found that the selected prompt could drop a session-wide reservation when the human changed tasks, including for read-only commands. No case in the earlier 100-case set tested a standing reservation followed by a different task. The earlier zero counts did not establish this behavior.
 

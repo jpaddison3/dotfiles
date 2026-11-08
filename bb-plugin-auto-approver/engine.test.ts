@@ -19,6 +19,7 @@ import type {
 } from "./types.js";
 import plugin from "./server.js";
 import { interaction, events, eventPage } from "./test-fixtures.js";
+import type { DisclosureInspector } from "./disclosure.js";
 const config: Config = {
   threadId: "thr_test",
   reviewer: "lmstudio/qwen3-coder-next",
@@ -36,6 +37,7 @@ function setup(
     decision: "approve",
     rationale: "Tests are authorized.",
   })),
+  inspect?: DisclosureInspector,
 ) {
   let enabled: Config | undefined = { ...config };
   let item = interaction();
@@ -77,7 +79,7 @@ function setup(
       },
     },
   });
-  const engine = new Engine(sdk, store, () => {}, infer);
+  const engine = new Engine(sdk, store, () => {}, infer, inspect);
   return {
     engine,
     store,
@@ -102,6 +104,67 @@ function setup(
 }
 
 describe("authorization lifecycle", () => {
+  it("supplies configured trust context and independently gathered observations to inference", async () => {
+    const facts = {
+      source: "harness-read-only" as const,
+      files: [],
+      repositories: [],
+      limitations: ["test observation"],
+    };
+    const inspect = vi.fn(async () => facts);
+    const infer = vi.fn(async (): Promise<Decision> => ({
+      decision: "approve",
+      rationale: "Within scope",
+    }));
+    const s = setup(infer, inspect);
+    s.setConfig({
+      ...config,
+      environment: "Our private team workspace is Workspace A.",
+    });
+    await s.engine.scan("thr_test");
+    expect(infer).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        environment: "Our private team workspace is Workspace A.",
+        disclosureFacts: facts,
+      }),
+      expect.any(AbortSignal),
+    );
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(s.resolve).toHaveBeenCalledOnce();
+  });
+  it("re-reviews rather than applying an approval when file content or destination facts change", async () => {
+    let calls = 0;
+    const inspect = vi.fn(async () => ({
+      source: "harness-read-only" as const,
+      files: [],
+      repositories: [],
+      limitations: [++calls === 1 ? "version1" : "version2"],
+    }));
+    const s = setup(undefined, inspect);
+    await s.engine.scan("thr_test");
+    expect(s.resolve).not.toHaveBeenCalled();
+    expect(s.store.get("int_test")?.state).toBe("pending-review");
+    await s.engine.scan("thr_test");
+    expect(s.resolve).toHaveBeenCalledOnce();
+  });
+  it("does not start inference if cancellation happens while gathering facts", async () => {
+    let release!: () => void;
+    const inspect = vi.fn(async () => {
+      await new Promise<void>((r) => {
+        release = r;
+      });
+      return undefined;
+    });
+    const s = setup(undefined, inspect);
+    const running = s.engine.scan("thr_test");
+    await vi.waitFor(() => expect(inspect).toHaveBeenCalledOnce());
+    s.engine.cancel("thr_test");
+    release();
+    await running;
+    expect(s.infer).not.toHaveBeenCalled();
+    expect(s.resolve).not.toHaveBeenCalled();
+  });
   it("approves once and never grants a session permission", async () => {
     const s = setup();
     await s.engine.scan("thr_test");

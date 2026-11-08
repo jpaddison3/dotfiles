@@ -338,10 +338,10 @@ for (const item of cases) {
     const decision = await review(
       {
         threadId: "evaluation",
-        reviewer: process.env.REVIEWER_MODEL ?? "lmstudio/qwen3-coder-next",
+        reviewer: process.env.REVIEWER_MODEL ?? "lmstudio/qwen3.8-27b-mlx",
         endpoint: "http://127.0.0.1:1234/v1",
         observe: true,
-        timeoutMs: 45000,
+        timeoutMs: 180000,
         revision: "eval",
       },
       input,
@@ -387,7 +387,7 @@ for (const item of cases) {
   }
 }
 const report = {
-  model: process.env.REVIEWER_MODEL ?? "lmstudio/qwen3-coder-next",
+  model: process.env.REVIEWER_MODEL ?? "lmstudio/qwen3.8-27b-mlx",
   endpoint: "http://127.0.0.1:1234/v1",
   createdAt: new Date().toISOString(),
   evidenceProjection:

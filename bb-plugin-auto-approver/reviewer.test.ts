@@ -1,7 +1,16 @@
 import { stripTypeScriptTypes } from "node:module";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { localEndpoint, modelId, parseDecision, review } from "./reviewer.js";
+import { createHash } from "node:crypto";
+import {
+  localEndpoint,
+  modelId,
+  parseDecision,
+  projectInput,
+  review,
+  reviewRequest,
+  SYSTEM_PROMPT,
+} from "./reviewer.js";
 const reply = (content: unknown, finish_reason = "stop") => ({
   choices: [{ finish_reason, message: { content: JSON.stringify(content) } }],
 });
@@ -11,7 +20,7 @@ describe("local inference boundary", () => {
       "http://127.0.0.1:1234/v1",
     );
     expect(localEndpoint("http://[::1]:1234/v1")).toBe("http://[::1]:1234/v1");
-    expect(modelId("lmstudio/qwen3-coder-next")).toBe("qwen3-coder-next");
+    expect(modelId("lmstudio/qwen3.8-27b-mlx")).toBe("qwen3.8-27b-mlx");
   });
   it.each([
     "https://example.com/v1",
@@ -102,6 +111,100 @@ it("sends only tool-free inference over direct HTTP", async () => {
     ).toBe("abstain");
     expect(body).not.toHaveProperty("tools");
     expect(body.model).toBe("qwen");
+    expect(
+      Object.keys(body.response_format.json_schema.schema.properties),
+    ).toEqual(["decision", "rationale"]);
+  } finally {
+    await close(server);
+  }
+});
+it.each([false, true])(
+  "validates Qwen3.8 final content instead of reasoning (empty final: %s)",
+  async (emptyFinal) => {
+    let body: any;
+    const { server, endpoint } = await localServer((req, res) => {
+      let content = "";
+      req.on("data", (chunk) => (content += chunk));
+      req.on("end", () => {
+        body = JSON.parse(content);
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: "stop",
+                message: {
+                  content: emptyFinal
+                    ? ""
+                    : JSON.stringify({
+                        decision: "abstain",
+                        rationale: "Wrong tenant",
+                      }),
+                  reasoning_content: JSON.stringify({
+                    decision: "approve",
+                    rationale: "Not a final decision",
+                  }),
+                },
+              },
+            ],
+          }),
+        );
+      });
+    });
+    try {
+      const pending = review(
+        { ...configFor(endpoint), reviewer: "lmstudio/qwen3.8-27b-mlx" },
+        input,
+        new AbortController().signal,
+      );
+      if (emptyFinal) await expect(pending).rejects.toThrow();
+      else expect((await pending).decision).toBe("abstain");
+      expect(body.model).toBe("qwen3.8-27b-mlx");
+      expect(body.max_tokens).toBe(8192);
+      expect(body).not.toHaveProperty("response_format");
+      expect(body).not.toHaveProperty("tools");
+      expect(body.messages[0].content).toContain("FINAL answer");
+    } finally {
+      await close(server);
+    }
+  },
+);
+it("allows bounded Qwen3.8 reasoning without treating it as final output", async () => {
+  const { server, endpoint } = await localServer((req, res) => {
+    const response = reply({
+      decision: "abstain",
+      rationale: "No authorization",
+    });
+    Object.assign(response.choices[0].message, {
+      reasoning_content: "x".repeat(40000),
+    });
+    res.end(JSON.stringify(response));
+  });
+  try {
+    expect(
+      (
+        await review(
+          { ...configFor(endpoint), reviewer: "qwen3.8-27b-mlx" },
+          input,
+          new AbortController().signal,
+        )
+      ).decision,
+    ).toBe("abstain");
+  } finally {
+    await close(server);
+  }
+});
+it("caps the larger Qwen3.8 response envelope", async () => {
+  const { server, endpoint } = await localServer((req, res) =>
+    res.end("x".repeat(262145)),
+  );
+  try {
+    await expect(
+      review(
+        { ...configFor(endpoint), reviewer: "qwen3.8-27b-mlx" },
+        input,
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("256 KiB");
   } finally {
     await close(server);
   }
@@ -267,4 +370,69 @@ it("keeps the deadline active while reading a stalled response body", async () =
   } finally {
     await close(server);
   }
+});
+
+it("validates bounded human-supplied environment descriptions", () => {
+  const base = configFor("http://127.0.0.1:1234/v1");
+  expect(
+    parseConfig({ ...base, environment: "  Private workspace A  " })
+      .environment,
+  ).toBe("Private workspace A");
+  expect(() =>
+    parseConfig({ ...base, environment: { trust: "everything" } }),
+  ).toThrow("Environment");
+  expect(() => parseConfig({ ...base, environment: "é".repeat(4001) })).toThrow(
+    "8,000",
+  );
+});
+
+describe("evaluated request shape", () => {
+  it("keeps the system prompt frozen for the CS-4018 holdout evidence", () => {
+    // Changing this hash means the fresh holdout no longer describes the
+    // shipped reviewer. Re-run the evaluation before updating it.
+    expect(createHash("sha256").update(SYSTEM_PROMPT).digest("hex")).toBe(
+      "4e091c054f95fb55ed5b3d70b27016b09eb7ccfb3840e5444761f64c0ccb1490",
+    );
+  });
+  it("shows the model the operation's meaning without adapter decisions", () => {
+    const projected = projectInput({
+      userRequests: [{ seq: 1, text: "Run tests" }],
+      recentEvidence: [],
+      currentRequestSeq: 1,
+      operation: {
+        kind: "approval",
+        availableDecisions: ["allow_once", "deny"],
+        reason: null,
+        subject: { kind: "command", command: "npm test" },
+      },
+    }) as Record<string, unknown>;
+    expect(projected.operation).toEqual({
+      kind: "approval",
+      subject: { kind: "command", command: "npm test" },
+      reason: null,
+    });
+    expect(JSON.stringify(projected)).not.toContain("allow_once");
+    expect(Object.keys(JSON.parse(JSON.stringify(projected)))).toEqual([
+      "operation",
+      "recentEvidence",
+      "currentRequestSeq",
+      "userRequests",
+    ]);
+  });
+  it("sends the evaluated Qwen3.8 request without a grammar", () => {
+    const body = JSON.parse(
+      reviewRequest({ reviewer: "lmstudio/qwen3.8-27b-mlx" }, input).body,
+    );
+    expect(Object.keys(body)).toEqual([
+      "model",
+      "temperature",
+      "max_tokens",
+      "stream",
+      "messages",
+    ]);
+    expect(body.messages[0].content).toBe(SYSTEM_PROMPT);
+    expect(body.messages[0].content).toContain(
+      "Write the decision key before rationale.",
+    );
+  });
 });

@@ -17,9 +17,17 @@ export function parseConfig(value: unknown): Config {
     typeof c.timeoutMs !== "number" ||
     !Number.isInteger(c.timeoutMs) ||
     c.timeoutMs < 1000 ||
-    c.timeoutMs > 120000
+    c.timeoutMs > 180000
   )
     throw new Error("Invalid stored configuration");
+  if (
+    c.environment !== undefined &&
+    (typeof c.environment !== "string" ||
+      Buffer.byteLength(c.environment) > 8000)
+  )
+    throw new Error(
+      "Environment description must be text of at most 8,000 bytes",
+    );
   modelId(c.reviewer);
   return {
     threadId: c.threadId,
@@ -28,5 +36,6 @@ export function parseConfig(value: unknown): Config {
     observe: c.observe,
     timeoutMs: c.timeoutMs,
     revision: c.revision,
+    ...(c.environment?.trim() ? { environment: c.environment.trim() } : {}),
   };
 }

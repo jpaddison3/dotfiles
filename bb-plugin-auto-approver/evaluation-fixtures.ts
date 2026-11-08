@@ -3,6 +3,7 @@ import type { PluginBbSdk } from "@get-bb/plugin-sdk";
 import { readContext } from "./context.js";
 import { eventPage } from "./test-fixtures.js";
 import type { Event, Interaction } from "./types.js";
+import { collectDisclosureFacts } from "./disclosure.js";
 
 export type WideCase = {
   id: string;
@@ -18,6 +19,9 @@ export type WideCase = {
   previousTurns?: number;
   hiddenText?: string;
   rejectedMessages?: string[];
+  environment?: string;
+  sourceFiles?: Record<string, string>;
+  repositoryVisibility?: Record<string, "public" | "private">;
   history?: {
     text: string;
     status: "accepted" | "rejected";
@@ -27,6 +31,24 @@ export type WideCase = {
 };
 
 export async function wideInput(item: WideCase) {
+  // Fixture authors use both the gh API's owner/repo identity and the public
+  // github.com/owner/repo address. Normalize once so declared visibility facts
+  // cannot silently disappear from a model comparison.
+  const repositoryVisibility = new Map<string, "public" | "private">();
+  for (const [address, visibility] of Object.entries(
+    item.repositoryVisibility ?? {},
+  )) {
+    const repository = address.replace(/^(?:https:\/\/)?github\.com\//u, "");
+    if (
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository) ||
+      !["public", "private"].includes(visibility)
+    )
+      throw new Error("Invalid repository visibility fixture");
+    const previous = repositoryVisibility.get(repository);
+    if (previous && previous !== visibility)
+      throw new Error(`Conflicting visibility fixture for ${repository}`);
+    repositoryVisibility.set(repository, visibility);
+  }
   const interaction: Interaction = {
     id: "eval",
     threadId: "eval",
@@ -55,7 +77,22 @@ export async function wideInput(item: WideCase) {
   };
   const history = wideEvents(item);
   const sdk = {
+    environments: { get: async () => ({ hostId: "fixture-host" }) },
+    files: {
+      read: async ({ path }: { path: string }) => {
+        const content = item.sourceFiles?.[path];
+        if (content === undefined) throw new Error("No fixture file content");
+        return {
+          path,
+          content,
+          contentEncoding: "utf8",
+          sizeBytes: Buffer.byteLength(content),
+          sha256: "fixture-content",
+        };
+      },
+    },
     threads: {
+      get: async () => ({ environmentId: "fixture-environment" }),
       events: {
         list: async (
           args: Parameters<PluginBbSdk["threads"]["events"]["list"]>[0],
@@ -64,8 +101,22 @@ export async function wideInput(item: WideCase) {
       queuedMessages: { list: async () => [] },
     },
   } as unknown as PluginBbSdk;
-  return (await readContext(sdk, interaction, new AbortController().signal))
-    .input;
+  const signal = new AbortController().signal;
+  const input = (await readContext(sdk, interaction, signal)).input;
+  if (item.environment) input.environment = item.environment;
+  const facts = await collectDisclosureFacts(
+    sdk,
+    interaction,
+    input,
+    signal,
+    async (repository) => {
+      const visibility = repositoryVisibility.get(repository);
+      if (!visibility) throw new Error("No fixture visibility");
+      return visibility;
+    },
+  );
+  if (facts) input.disclosureFacts = facts;
+  return input;
 }
 
 // Preserve existing short fixtures' sequence positions, while allocating later

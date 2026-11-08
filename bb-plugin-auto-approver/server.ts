@@ -123,9 +123,14 @@ export default function plugin(bb: BbPluginApi) {
           summary: "Enable review for one thread; requires accept-edits",
           positionals,
           options: {
+            environment: {
+              type: "string",
+              description:
+                "Human-supplied trusted services, accounts/workspaces and audiences; no secrets (max 8,000 bytes)",
+            },
             reviewer: {
               type: "string",
-              default: "lmstudio/qwen3-coder-next",
+              default: "lmstudio/qwen3.8-27b-mlx",
               description: "LM Studio model ID (lmstudio/ prefix is optional)",
             },
             endpoint: {
@@ -140,8 +145,8 @@ export default function plugin(bb: BbPluginApi) {
             "timeout-ms": {
               type: "integer",
               min: 1000,
-              max: 120000,
-              default: 45000,
+              max: 180000,
+              default: 180000,
               description: "Inference deadline, 1,000–120,000 milliseconds",
             },
           },
@@ -159,6 +164,7 @@ export default function plugin(bb: BbPluginApi) {
               observe: input.options.observe ?? false,
               timeoutMs: input.options["timeout-ms"],
               revision: randomUUID(),
+              environment: input.options.environment,
             });
             engine.cancel(threadId);
             db.prepare(
