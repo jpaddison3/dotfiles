@@ -50,7 +50,7 @@ The actual guarded production rerun, [production-scoped.json](evaluation/product
 
 The evaluator now rejects unknown, missing, duplicate, and malformed CLI options before inference, accepts explicit local `--endpoint` and `--cases` options, and permits interleaved accepted/rejected input. Sequence allocation preserves the original short fixtures but remains unique and monotonic for long histories. All 134 focused tests, TypeScript checks, and the plugin build pass; those checks do not negate model-policy failures.
 
-Commands below reproduce this currently failing candidate and record wrong approvals; they are not evidence that it is ready to enable:
+These commands ran that candidate when it was current. `evaluate-wide.ts` always uses the prompt in `reviewer.ts`, so today they evaluate the current reviewer; check out a revision from before November 8, 2026 to rerun the failing candidate:
 
 ```sh
 bun evaluate-wide.ts /absolute/path/results.json --holdout --repetitions 3
