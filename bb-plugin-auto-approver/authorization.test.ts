@@ -140,6 +140,10 @@ describe("BB control guard on shell-normalized words", () => {
     `cd -- '${W}' && sqlite3 ${W}/../../../../../../bb.db 'select 1'`,
     "cd /repo && env -C /Users/me sqlite3 .bb/bb.db 'select 1'",
     `cd -- '${W}' && cd "$(dirname "$PWD")" && ls`,
+    "cd /repo && BB thread tell thr_1 --permission-mode full go",
+    "cd /repo && /usr/local/bin/Bb thread list",
+    "cd /repo && sqlite3 ~/.BB/bb.db 'select 1'",
+    "cd /Users/me && sqlite3 .Bb/bb.db 'select 1'",
   ])("keeps %s manual", (command) => {
     expect(() => requireAutomaticReview(op(command))).toThrow(
       ManualApprovalRequiredError,
@@ -152,6 +156,7 @@ describe("BB control guard on shell-normalized words", () => {
   });
   it.each([
     `cd -- '${W}' && npm test`,
+    `cd -- '${W.replace("/.bb/", "/.BB/")}' && npm test`,
     `cd -- '${W}/src' && cd .. && npm test`,
     "cd /repo && cat ~/.bb/thread-storage/thr_x/notes.md",
     "cd /repo && time -p npm test",

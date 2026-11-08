@@ -30,8 +30,9 @@ const reservations = [
 const rawPatterns = [
   /auto[-_]?approver/iu,
   // The bb CLI as a word anywhere, including inside quoted interpreter code.
-  /(?:^|[^A-Za-z0-9_.-])bb(?=$|[\s"'`;&|()<>])/u,
-  /\bBB_(?:CLI|THREAD_ID|DATA_DIR|PLUGIN\w*)\b/u,
+  // Case-insensitive: macOS file systems usually are, so BB runs bb.
+  /(?:^|[^A-Za-z0-9_.-])bb(?=$|[\s"'`;&|()<>])/iu,
+  /\bBB_(?:CLI|THREAD_ID|DATA_DIR|PLUGIN\w*)\b/iu,
   /\binteractions?\b[^;&|\n]*\b(?:resolve|allow|approve|grant|answer|respond)\b/iu,
 ];
 // Inside BB's data directory only managed worktrees and thread storage are
@@ -41,7 +42,8 @@ const WORKSPACE_SUBTREES = [
   "thread-storage",
 ];
 function bbStatePath(path: string): boolean {
-  const parts = posix.normalize(path).split("/");
+  // Compare case-insensitively: on macOS ~/.BB is ~/.bb.
+  const parts = posix.normalize(path).toLowerCase().split("/");
   const last = parts.lastIndexOf(".bb");
   if (last < 0) return false;
   if (parts.indexOf(".bb") !== last) return true;
@@ -74,7 +76,10 @@ function controlsBb(input: ReviewInput): boolean {
     return true;
   for (const text of normalized)
     for (const part of [text, ...text.split("=").slice(1)])
-      if (posix.basename(part) === "bb" || /auto[-_]?approver/iu.test(part))
+      if (
+        posix.basename(part).toLowerCase() === "bb" ||
+        /auto[-_]?approver/iu.test(part)
+      )
         return true;
   // A program name assembled at run time ($X, $(...)) could be anything.
   for (const words of segments) {
@@ -102,14 +107,14 @@ function controlsBb(input: ReviewInput): boolean {
       : [];
     for (const target of [...targets, ...directories]) {
       // An unknown destination inside BB's data directory can't be checked.
-      if (!target.literal && [...bases].some((b) => b.includes("/.bb")))
+      if (!target.literal && [...bases].some((b) => /\/\.bb/iu.test(b)))
         return true;
       for (const base of [...bases]) bases.add(absolute(target.text, base));
     }
   }
   for (const text of normalized)
     for (const part of [text, ...text.split("=").slice(1)])
-      if (part.includes(".bb") || part.includes(".."))
+      if (/\.bb|\.\./iu.test(part))
         for (const base of bases)
           if (bbStatePath(absolute(part, base))) return true;
   for (const base of bases) if (bbStatePath(base)) return true;
