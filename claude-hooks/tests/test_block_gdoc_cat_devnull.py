@@ -148,6 +148,7 @@ class UnsafeWrite(unittest.TestCase):
             "gdoc insert 1abc a.md --force",  # adds text, replaces none
             "gdoc delete-comment 1abc c1 --force",
             "gdoc write 1abc a.md && git push --force",
+            "git -C ~/personal-coding/gdoc push --force",
             "gdoc write 1abc a.md | tee log --quiet",
             "gdoc find write --quiet",
         )

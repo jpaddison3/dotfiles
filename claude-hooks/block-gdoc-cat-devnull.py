@@ -221,7 +221,8 @@ def simple_commands(cmd):
 
 def _is_unsafe_write(words):
     # gdoc can be any word, to see past `timeout 60`, `xargs`, `if !` and so on.
-    if words[0] in ("echo", "printf"):
+    # git is out because of `git -C ~/personal-coding/gdoc push --force`.
+    if words[0] in ("echo", "printf", "git"):
         return False
     for i, word in enumerate(words):
         name = os.path.basename(word)
