@@ -20,42 +20,43 @@ async function reconcile(action, navigation) {
     state = saved.focus ?? IDLE;
   }
 
-  // During a break look across all windows. While blocking, only a new block
-  // or worker restart needs to check more than the tab that's navigating.
   const current = advance(state, Date.now());
-  const starting = current.mode === "idle" && action.type === "start";
-  const scan = current.mode === "break" || current.mode === "rearming" ||
-    (current.mode === "blocking" && (waking || current !== state || action.type === "break"));
-  let tabs = [];
-  if (scan || starting) {
-    tabs = await chrome.tabs.query({});
-  } else if (navigation && current.mode === "blocking") {
-    const tab = await chrome.tabs.get(navigation.tabId).catch(() => null);
-    if (tab) tabs = [tab];
+  let slackOpen = false;
+  if (current.mode === "break" || current.mode === "rearming" || action.type === "break") {
+    const tabs = await chrome.tabs.query({});
+    slackOpen = tabs.some(tab => tab.id !== navigation?.removedTabId && isSlack(tab.pendingUrl ?? tab.url));
   }
 
-  const slack = tabs.filter(tab => isSlack(tab.pendingUrl ?? tab.url));
   const now = Date.now();
-  const next = transition(state, now, slack.length > 0 || !!navigation?.incoming, action);
+  const next = transition(state, now, slackOpen, action);
+  const scan = waking || state.mode !== "blocking" || current.mode === "idle";
   if (next !== state) {
     await chrome.storage.local.set({ focus: next });
     state = next;
   }
 
   if (state.mode === "blocking") {
-    // Chrome may not expose a pending URL yet for a link clicked in another site.
-    if (navigation?.incoming && !slack.some(tab => tab.id === navigation.tabId)) {
-      slack.push({ id: navigation.tabId, url: navigation.incoming });
+    if (scan) {
+      const tabs = await chrome.tabs.query({});
+      await Promise.all(tabs.map(redirect));
+    } else if (navigation?.tabId != null) {
+      // The queued navigation may already have been superseded. Only redirect
+      // the live destination. onUpdated catches URLs not exposed until commit.
+      const tab = await chrome.tabs.get(navigation.tabId).catch(() => null);
+      if (tab) await redirect(tab);
     }
-    await Promise.all(slack.map(redirect));
   }
   await schedule(now);
   return state;
 }
 
 async function redirect(tab) {
+  const destination = tab.pendingUrl ?? tab.url;
+  if (!isSlack(destination)) return;
+  const target = new URL(destination);
+  target.protocol = "https:";
   const url = new URL(chrome.runtime.getURL("blocked.html"));
-  url.searchParams.set("target", tab.pendingUrl ?? tab.url);
+  url.searchParams.set("target", target.href);
   try {
     await chrome.tabs.update(tab.id, { url: url.href });
   } catch (error) {
@@ -90,7 +91,7 @@ chrome.commands.onCommand.addListener(command => {
   if (command === "start-focus") dispatch({ type: "start", minutes: 25 });
 });
 chrome.webNavigation.onBeforeNavigate.addListener(({ frameId, tabId, url }) => {
-  if (frameId === 0 && tabId >= 0 && isSlack(url)) dispatch({}, { tabId, incoming: url });
+  if (frameId === 0 && tabId >= 0 && isSlack(url)) dispatch({}, { tabId });
 }, { url: [{ hostEquals: "app.slack.com" }, { hostEquals: "80000hours.slack.com" }] });
 
 chrome.tabs.onCreated.addListener(tab => dispatch({}, { tabId: tab.id }));
@@ -98,7 +99,7 @@ chrome.tabs.onReplaced.addListener(tabId => dispatch({}, { tabId }));
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (change.url || change.status) dispatch({}, { tabId });
 });
-chrome.tabs.onRemoved.addListener(() => dispatch());
+chrome.tabs.onRemoved.addListener(removedTabId => dispatch({}, { removedTabId }));
 chrome.runtime.onStartup.addListener(() => dispatch());
 chrome.runtime.onInstalled.addListener(() => dispatch());
 chrome.alarms.onAlarm.addListener(() => {
