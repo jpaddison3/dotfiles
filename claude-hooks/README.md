@@ -73,9 +73,18 @@ normal permission flow with the rewritten command as its input.
 
 ## block-gdoc-cat-devnull.py
 
-Denies a `gdoc cat` invocation whose output is sent to `/dev/null`, since
-that silences gdoc's edit-conflict guard (see the script for the full
-story). Statement-aware via `stderr-to-logfile.py`'s scanner: a command
+Denies gdoc commands that would clobber JP's edits to a Google Doc. It has
+two rules.
+
+**`gdoc write` or `gdoc push` with `--force` or `--quiet`.** `--force` skips
+gdoc's edit-conflict check, and `--quiet` hides its "doc edited by" notice.
+The rule looks at the words of each command that would run, including inside
+`$(...)`, subshells and `bash -c`, so quoted text, comments and heredoc
+bodies can mention the flags. It covers Claude Code only; Codex and Gemini
+get the same rule as advice, from the `gdoc` skill.
+
+**`gdoc cat` to `/dev/null`.** That silences gdoc's edit-conflict guard (see
+the script for the full story). Statement-aware via `stderr-to-logfile.py`'s scanner: a command
 merely *mentioning* the pattern (a heredoc body, a quoted string, a discard
 in an unrelated statement) is allowed — the whole-text-grep `.sh` it
 replaces denied all of those, including the PR-body edit that documented

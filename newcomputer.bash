@@ -123,8 +123,17 @@ for skill in $SCRIPTPATH/claude-skills/*/; do
   esac
   ln -sfn "${skill%/}" ~/.codex/skills/"$(basename "$skill")"
 done
+# The Gmail Codex profile (see codex-shim/codex-mirror) and Gemini in Antigravity have
+# their own skill folders. Only gdoc for now: without its rules an agent overwrites JP's
+# edits (CS-7378). CS-3552 is to give every agent the same list.
+mkdir -p ~/.gemini/config/skills
+ln -sfn $SCRIPTPATH/claude-skills/gdoc ~/.gemini/config/skills/gdoc
+if [ -d ~/.codex-gmail ]; then
+  mkdir -p ~/.codex-gmail/skills
+  ln -sfn $SCRIPTPATH/claude-skills/gdoc ~/.codex-gmail/skills/gdoc
+fi
 # Drop links to skills that have since been deleted from claude-skills/
-for link in ~/.claude/skills/* ~/.codex/skills/*; do
+for link in ~/.claude/skills/* ~/.codex/skills/* ~/.codex-gmail/skills/* ~/.gemini/config/skills/*; do
   if [ -L "$link" ] && [ ! -e "$link" ] && [[ "$(readlink "$link")" == "$SCRIPTPATH"/claude-skills/* ]]; then
     rm "$link"
   fi
