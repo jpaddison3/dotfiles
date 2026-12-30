@@ -16,8 +16,9 @@ clicking **Reload** on the extension card. Reloading closes blocked tabs.
 
 ## Use
 
-Press **Alt+Shift+S** (**Option+Shift+S** on Mac) in Chrome to start 25 minutes
-immediately. Pressing it again during a block does nothing. The popup also offers
+To start a 25-minute block in Chrome, press **Control+Shift+F** (⌃⇧F) on macOS
+or **Alt+Shift+S** on other platforms. Pressing it again during a block does
+nothing. The popup also offers
 15, 25, 45, 60 or custom minutes (1–1440), plus extensions of 10 or 25 minutes.
 
 Existing and new Slack tabs show a timer and keep their original links.

@@ -15,7 +15,7 @@
   },
   "commands": {
     "start-focus": {
-      "suggested_key": { "default": "Alt+Shift+S" },
+      "suggested_key": { "default": "Alt+Shift+S", "mac": "MacCtrl+Shift+F" },
       "description": "Start a 25-minute focus block"
     }
   }
