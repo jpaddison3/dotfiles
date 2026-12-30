@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Slack Focus Blocker",
+  "description": "Pause Slack in Chrome for a focus block, with short breaks when needed.",
+  "version": "1.0.0",
+  "permissions": ["storage", "alarms", "webNavigation"],
+  "host_permissions": ["*://app.slack.com/*", "*://80000hours.slack.com/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Slack Focus Blocker",
+    "default_popup": "blocked.html?popup"
+  },
+  "commands": {
+    "start-focus": {
+      "suggested_key": { "default": "Alt+Shift+S" },
+      "description": "Start a 25-minute focus block"
+    }
+  }
+}
