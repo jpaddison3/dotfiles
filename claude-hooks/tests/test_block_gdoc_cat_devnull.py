@@ -113,6 +113,10 @@ class UnsafeWrite(unittest.TestCase):
             "(cd x; gdoc write 1abc a.md --force)",
             "gdoc write 1abc a.md 2>&1 --force | tail -3",
             "gdoc write 1abc a.md &>log --force",
+            "gdoc write 1abc a.md >|log --force",
+            "gdoc write 1abc a.md 2> >(tee log >&2) --force",
+            "gdoc write 1abc <(cat a.md) --force",
+            "cat <(gdoc write 1abc a.md --force)",
             "if ! gdoc write 1abc a.md --force; then echo no; fi",
             "for d in a b; do gdoc write $d a.md --force; done",
             "~/.local/bin/gdoc write 1abc a.md --force",
@@ -154,6 +158,7 @@ class UnsafeWrite(unittest.TestCase):
             "git commit -m 'Block `gdoc write --force`'",
             'git commit -m "Block \\`gdoc write --force\\`"',
             "rg 'gdoc (write|push) --force' .",
+            "echo gdoc write --force",
             "# JP's rule: never gdoc write --force\ngdoc write 1abc a.md",
             "gdoc write 1abc a.md  # not gdoc write --force",
             "cat > body.md <<'EOF'\ndon't run gdoc write 1abc f --force\nEOF\n"

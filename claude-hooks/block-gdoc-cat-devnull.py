@@ -25,12 +25,16 @@ through unparsed.
 --force skips the check that refuses a write when the doc has changed since
 it was last read, and --quiet hides the "doc edited by" notice. An agent
 passed --force twice on 2026-12-30 and overwrote JP's browser edits both
-times (CS-7378). Nothing needs --force: after a fresh `gdoc cat` (or `gdoc
-pull`, for a pulled file) gdoc accepts the write without it.
+times (CS-7378). After a fresh `gdoc cat` (or `gdoc pull`, for a pulled file)
+gdoc accepts the write without --force. It also suggests --force for a file
+whose text has a `gdoc:` line or that came from an old revision; changing the
+file gets those through.
 
 This rule looks at the words of each command that would run, including in
 $(...), subshells and `bash -c`, so the flags can be mentioned in quoted
-text, comments and heredoc bodies. Text it can't parse falls back to a regex.
+text, comments and heredoc bodies. It's there to stop a reflex, so it doesn't
+look inside heredocs, even one fed to a shell. Text it can't parse falls back
+to a regex.
 """
 import importlib.util
 import json
@@ -57,7 +61,8 @@ WRITE_REASON = (
     "wrote, carry every change you didn't make into your new version, then "
     "run `gdoc write` without these flags. For a pulled file, `gdoc pull` to "
     "a new path and carry your edits into that. To change part of a doc, use "
-    "`gdoc edit`."
+    "`gdoc edit`. If gdoc refuses the file itself, change the file: remove an "
+    "old revision's frontmatter, or reword a line starting `gdoc:`."
 )
 # The fallback for text simple_commands can't parse.
 UNSAFE_WRITE = re.compile(
@@ -183,9 +188,11 @@ def simple_commands(cmd):
                 end_word()
                 delimiter, strips_tabs, i = _heredoc_delimiter(cmd, i + 2)
                 heredocs.append((delimiter, strips_tabs))
-            elif c == "&" and (cmd[i - 1 : i] in (">", "<") or cmd[i + 1 : i + 2] == ">"):
-                end_word()  # part of a redirect: 2>&1, &>file
+            elif (c in "&|" and cmd[i - 1 : i] in (">", "<")) or cmd.startswith("&>", i):
+                end_word()  # part of a redirect: 2>&1, >|file, &>file
                 i += 1
+            elif c == "(" and cmd[i - 1 : i] in (">", "<"):
+                i = parse(i + 1, ")")  # <(...) is one argument of this command
             elif c in ";|&":
                 end_command()
                 i += 1
@@ -213,6 +220,9 @@ def simple_commands(cmd):
 
 
 def _is_unsafe_write(words):
+    # gdoc can be any word, to see past `timeout 60`, `xargs`, `if !` and so on.
+    if words[0] in ("echo", "printf"):
+        return False
     for i, word in enumerate(words):
         name = os.path.basename(word)
         rest = words[i + 1 :]
