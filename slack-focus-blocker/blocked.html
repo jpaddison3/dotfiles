@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slack Focus Blocker</title>
+  <link rel="stylesheet" href="focus.css">
+  <script type="module" src="ui.js"></script>
+</head>
+<body>
+  <main>
+    <header><span class="mark" aria-hidden="true"></span> Slack Focus Blocker</header>
+    <h1 id="heading"></h1>
+    <div id="clock" role="timer"></div>
+    <p id="detail"></p>
+    <a id="open" hidden>Open Slack</a>
+    <section id="start" hidden>
+      <div class="row">
+        <button data-start="15">15m</button>
+        <button data-start="25" class="primary">25m</button>
+        <button data-start="45">45m</button>
+        <button data-start="60">60m</button>
+      </div>
+      <form class="row">
+        <input type="number" aria-label="Custom minutes" placeholder="Custom minutes" required min="1" max="1440">
+        <button>Start</button>
+      </form>
+    </section>
+    <section id="active" hidden>
+      <div class="row">
+        <button data-extend="10">+10m</button>
+        <button data-extend="25">+25m</button>
+      </div>
+      <button id="resume" class="primary">Resume focus</button>
+      <button id="break" class="primary">Take a break</button>
+      <button id="end" class="plain">End focus block</button>
+    </section>
+    <section id="wait" hidden>
+      <button id="confirm" class="primary" disabled></button>
+      <button id="cancel" class="plain">Cancel</button>
+    </section>
+  </main>
+</body>
+</html>
