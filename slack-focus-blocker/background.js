@@ -51,6 +51,8 @@ async function reconcile(action, navigation) {
 }
 
 async function redirect(tab) {
+  // Chrome can hide a pending destination outside our host permissions.
+  // In that case a new block still covers the Slack page currently visible.
   const destination = tab.pendingUrl ?? tab.url;
   if (!isSlack(destination)) return;
   const target = new URL(destination);

@@ -11,7 +11,8 @@ sites, the desktop app and API clients keep working.
 3. Pin the extension to see the timer. Check or rebind **Start a 25-minute focus block**
    at `chrome://extensions/shortcuts` if the shortcut is already taken.
 
-Click **Reload** on the extension card after updating the files.
+After updating the files, return to any Slack links you want to keep before
+clicking **Reload** on the extension card. Reloading closes blocked tabs.
 
 ## Use
 
@@ -28,6 +29,9 @@ The block clock runs through breaks. The badge shows **BRK** until the last Slac
 tab closes or navigates away, then counts down 15 seconds. Reopen Slack in that
 window to stay on break. Starting a break from the popup with no Slack tabs gives
 you 60 seconds to open one. **Resume focus** restarts blocking immediately.
+
+Signing in on another site counts as leaving Slack. If that takes longer than
+15 seconds and no other Slack tab is open, take another break when you return.
 
 ## Test
 
