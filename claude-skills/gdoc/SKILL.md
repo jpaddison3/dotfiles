@@ -9,6 +9,8 @@ Use the `gdoc` CLI — a CLI for Google Docs & Drive.
 
 Run `gdoc -h` for the top-level commands, then `gdoc <command> --help` to drill in. Add `--json` for machine-readable output.
 
+Read the doc and merge edits you didn't make before writing. Prefer `gdoc edit` for small changes. Don't use `--force` or `--quiet` to get past a conflict unless you've read the doc and are super sure you know what you'd be overwriting. "doc edited by JP Addison" usually means a real edit, even though gdoc runs as JP.
+
 ## Gotcha: multi-tab docs
 
 Google Docs can have multiple tabs (left-sidebar), each effectively its own document body, and **`gdoc cat` can silently miss tabs** — it sometimes prints `# Tab 1` markers and sometimes drops whole tabs with no indication (observed on v0.7.6, where it returned an old "(ignore)" tab and never showed the "Final Copy" tab the user's link pointed at).
