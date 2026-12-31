@@ -65,6 +65,9 @@ ln -sf $SCRIPTPATH/root-claude-md.md ~/.claude/CLAUDE.md
 # bb-wide agent instructions, appended to every bb thread for all providers
 mkdir -p ~/.bb
 ln -sf $SCRIPTPATH/bb-agents.md ~/.bb/AGENTS.md
+if ! "$SCRIPTPATH/install-bb-chrome.sh"; then
+  echo "BB Chrome skill was skipped. Re-run make install-bb-chrome after addressing the error above." >&2
+fi
 # Every skill in claude-skills/ is installed for Claude (-n so a re-run replaces the
 # link instead of creating one inside the linked directory)
 for skill in $SCRIPTPATH/claude-skills/*/; do
@@ -98,8 +101,16 @@ ln -sf $SCRIPTPATH/codex-shim/orca-open-guard ~/.local/codex-shim/orca
 # claude-account: per-repo Claude account (CLAUDE_CONFIG_DIR) as a `claude` PATH shim, so
 # launchers that skip interactive zsh get the mapping too. Reads ~/.config/claude-accounts.
 ln -sf $SCRIPTPATH/codex-shim/claude-account ~/.local/codex-shim/claude
+# vercel-refresh-guard: stop a sandboxed `vercel` from refreshing a login it can't save.
+ln -sf $SCRIPTPATH/codex-shim/vercel-refresh-guard ~/.local/codex-shim/vercel
+ln -sf $SCRIPTPATH/codex-shim/vercel-refresh-guard ~/.local/codex-shim/vc
 mkdir -p ~/.config
 ln -sf $SCRIPTPATH/claude-accounts ~/.config/claude-accounts
+
+# Native LM Studio idle timers for API/JIT, GUI and manual CLI loads.
+if [ -x "$HOME/.lmstudio/bin/lms" ]; then
+  bash "$SCRIPTPATH/lmstudio-policy/install.sh"
+fi
 
 # Codex skills
 mkdir -p ~/.codex/skills
@@ -112,8 +123,17 @@ for skill in $SCRIPTPATH/claude-skills/*/; do
   esac
   ln -sfn "${skill%/}" ~/.codex/skills/"$(basename "$skill")"
 done
+# The Gmail Codex profile (see codex-shim/codex-mirror) and Gemini in Antigravity have
+# their own skill folders. Only gdoc for now (CS-7378); CS-3552 is to give every agent
+# the same list.
+mkdir -p ~/.gemini/config/skills
+ln -sfn $SCRIPTPATH/claude-skills/gdoc ~/.gemini/config/skills/gdoc
+if [ -d ~/.codex-gmail ]; then
+  mkdir -p ~/.codex-gmail/skills
+  ln -sfn $SCRIPTPATH/claude-skills/gdoc ~/.codex-gmail/skills/gdoc
+fi
 # Drop links to skills that have since been deleted from claude-skills/
-for link in ~/.claude/skills/* ~/.codex/skills/*; do
+for link in ~/.claude/skills/* ~/.codex/skills/* ~/.codex-gmail/skills/* ~/.gemini/config/skills/*; do
   if [ -L "$link" ] && [ ! -e "$link" ] && [[ "$(readlink "$link")" == "$SCRIPTPATH"/claude-skills/* ]]; then
     rm "$link"
   fi
@@ -158,6 +178,12 @@ ln -f $SCRIPTPATH/codex-expire-sessions.sh ~/.local/bin/codex-expire-sessions.sh
 ln -f $SCRIPTPATH/com.jpaddison.codex-expire-sessions.plist ~/Library/LaunchAgents/com.jpaddison.codex-expire-sessions.plist
 launchctl bootout gui/$(id -u)/com.jpaddison.codex-expire-sessions 2>/dev/null || true
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.jpaddison.codex-expire-sessions.plist
+
+# Daily latest-channel updates for the shared standalone Codex CLI.
+bash "$SCRIPTPATH/install-codex-auto-update.sh"
+
+# Daily updates for the shared native Claude Code CLI (channel from ~/.claude/settings.json).
+bash "$SCRIPTPATH/install-claude-auto-update.sh"
 
 # Daily cleanup of Claude/Codex agent scratch files after 30 idle days.
 mkdir -p ~/.local/share/agent-tmp-cleanup
