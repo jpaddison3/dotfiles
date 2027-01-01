@@ -43,9 +43,10 @@ If the session has no usable Chrome integration, or it reports “The browser ac
 
 If ChatGPT is installed in `~/Applications`, use the corresponding path there. If the layout has changed, look under the app's bundled plugins directory for the OpenAI skill that documents Chrome family selection and its matching client. Follow that skill's bootstrap and import its client by absolute path from the same bundle in the Codex Node tool. For the vendor's availability rule, `bb-chrome` counts as the listed Chrome skill in BB Codex. Chrome still needs to connect successfully through the extension.
 
-For an explicit tab mention, follow the vendor's exact-tab matching instructions without fallback. Otherwise use the requested profile, defaulting to `80000hours.org` for work and `Personal` for personal tasks.
+- **Explicit tab mention.** Follow the vendor's exact-tab matching instructions without fallback. The mention identifies the extension instance even if profile names are missing or ambiguous.
+- **Otherwise.** Use the requested profile, defaulting to `80000hours.org` for work and `Personal` for personal tasks. Start with the vendor's Chrome family selector. Before using tabs, including after reconnecting or changing tasks, check `await agent.browsers.list()` for a unique Chrome extension with the intended `profileName`. Reuse the selected connection only if its `browserId` matches that entry's `id`. Otherwise switch within Chrome using `await agent.browsers.get(match.id)`.
 
-Use the vendor's family selector for initial Chrome selection. In BB Codex, reuse a connection only if it matches the task's profile. Before using tabs, including after reconnecting or changing tasks, check `await agent.browsers.list()` for a unique Chrome extension with the intended `profileName`. If its `id` differs from the selected browser's `browserId`, switch within Chrome using `await agent.browsers.get(match.id)`. Read each selected browser's documentation before use. Claim existing tabs from that profile's open-tab list.
+Read each selected browser's documentation before use. Claim existing tabs from that browser's open-tab list.
 
 Let the extension handle tab and site access. If it denies access, surface the denial without retrying through another client. Keep the user's requested Chrome session and respect any instruction to avoid native Computer Use. Another browser, native app control, and a fresh browser profile cannot substitute for the requested session.
 
