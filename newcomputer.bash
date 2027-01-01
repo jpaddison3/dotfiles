@@ -124,14 +124,14 @@ for skill in $SCRIPTPATH/claude-skills/*/; do
   ln -sfn "${skill%/}" ~/.codex/skills/"$(basename "$skill")"
 done
 # The Gmail Codex profile (see codex-shim/codex-mirror) and Gemini in Antigravity have
-# their own skill folders. Only gdoc for now (CS-7378); CS-3552 is to give every agent
-# the same list.
+# their own skill folders. Google mail and scheduling skills use the same roots.
 mkdir -p ~/.gemini/config/skills
 ln -sfn $SCRIPTPATH/claude-skills/gdoc ~/.gemini/config/skills/gdoc
 if [ -d ~/.codex-gmail ]; then
   mkdir -p ~/.codex-gmail/skills
   ln -sfn $SCRIPTPATH/claude-skills/gdoc ~/.codex-gmail/skills/gdoc
 fi
+"$SCRIPTPATH/install-google-tools.sh"
 # Drop links to skills that have since been deleted from claude-skills/
 for link in ~/.claude/skills/* ~/.codex/skills/* ~/.codex-gmail/skills/* ~/.gemini/config/skills/*; do
   if [ -L "$link" ] && [ ! -e "$link" ] && [[ "$(readlink "$link")" == "$SCRIPTPATH"/claude-skills/* ]]; then

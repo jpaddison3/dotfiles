@@ -8,11 +8,11 @@ JP picks times faster from a picture than from a list of slots. Whenever you put
 
 ## Steps
 
-1. **Pull calendars.** For JP and each guest, call the Google Calendar connector's `list_events` with `calendarId` set to the guest's email, over the week you're showing. Colleagues' 80k calendars are usually readable. Check `80k-org-chart` if you aren't sure who someone is.
+1. **Pull calendars.** For JP and each guest, follow the **google-calendar** skill. Run `jp-google work calendar list_events` over the week you're showing with the intended `--timeZone` and each guest's email as `--calendarId`. Use personal for personal requests. Keep the calling account fixed while changing calendars. Colleagues' 80k calendars are usually readable. Check `80k-org-chart` if you aren't sure who someone is.
 2. **Pick the options yourself.** Choose 2–4 slots that are free for everyone and sensible in each person's local hours (JP's day starts at 9:30am ET). Mark your pick with `"recommended": true`, and give every option a short `note` saying why it's there or what it costs.
    - **Free means free.** Don't count a slot as open just because the meeting in it looks movable, optional, or overlaps the same people. If an option does sit on top of an existing event, it displaces that event. Say so in the option's `note` (for example "moves Luca 1:1 → Wed 12pm"), and in your text name each displaced meeting, who owns it, and where it would go. Prefer rescheduling over canceling, and treat 1:1s and other people's own blocks as costly to move unless you have evidence otherwise.
 3. **Write a spec** to your scratchpad. In bb, that's `$BB_THREAD_STORAGE`, so the PNG lands there too. The full schema is in the docstring of `render.py`. For each person, pass either:
-   - `gcal_json`: the path of a `list_events` result the harness saved to a file. Large results are saved automatically, so this costs nothing.
+   - `gcal_json`: the path to the JSON result of `list_events` redirected to private scratch. If paginated, combine all pages into one `{"events": [...]}` object first.
    - `events`: a compact list of `{title, start, end, status}`, transcribed from a result that came back inline.
 
    Times are ISO 8601. A time without an offset is read in `tz`. Status is `accepted` (default), `needsAction`/`tentative` (drawn as an outline), or `free` (drawn as a light tint). Leave out declined events. Use a bare date for all-day events. Set `secondary_tz` when a guest is in another time zone, for example `Europe/London` for Huon, so the second gutter shows their local time.
@@ -35,7 +35,7 @@ JP picks times faster from a picture than from a list of slots. Whenever you put
 
 ## Notes
 
-- Your own calendar's connector times come back with the calendar's offset (often `+01:00` London). Convert carefully when transcribing, or pass the offset through unchanged.
+- Your own calendar's event times come back with the calendar's offset (often `+01:00` London). Convert carefully when transcribing, or pass the offset through unchanged.
 - Shared meetings appear once per attendee, side by side, the same way Google's Meet-with view shows them.
 - Use `"busy_only": true` on a person to hide their titles, for example when the image might be shared.
 - Rendering needs Google Chrome at its default path. It runs headless.
