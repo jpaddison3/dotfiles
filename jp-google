@@ -1,0 +1,146 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["google-auth-oauthlib>=1.2,<2"]
+# ///
+"""Run one Gmail or Calendar command with a verified, account-specific grant."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import webbrowser
+
+CONFIG = Path.home() / ".config/jp-google"
+SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email",
+          "https://www.googleapis.com/auth/gmail.modify",
+          "https://www.googleapis.com/auth/calendar.events",
+          "https://www.googleapis.com/auth/calendar.calendarlist.readonly"]
+
+
+def login(account, email):
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    # Route the consent page to the right Chrome profile on JP's Mac.
+    profile = CONFIG / f"{account}.chrome"
+    if profile.exists():
+        class Chrome:
+            def open(self, url, **kwargs):
+                subprocess.Popen(
+                    ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                     "--profile-directory=" + profile.read_text().strip(), url],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+        webbrowser.register("jp-google", None, Chrome())
+
+    flow = InstalledAppFlow.from_client_secrets_file(
+        CONFIG / f"{account}.client.json", SCOPES, autogenerate_code_verifier=True)
+    creds = flow.run_local_server(
+        host="127.0.0.1", port=0, timeout_seconds=1200, login_hint=email,
+        browser="jp-google" if profile.exists() else None, prompt="consent",
+        authorization_prompt_message=f"Approve {account} in the browser.",
+        success_message="Return to the terminal for the sign-in result.")
+    if not creds.refresh_token or not set(SCOPES).issubset(creds.granted_scopes or []):
+        raise SystemExit(f"{account}: incomplete Google grant. Previous sign-in unchanged.")
+    return creds
+
+
+def verify(creds, email, account):
+    import requests
+
+    response = requests.get("https://openidconnect.googleapis.com/v1/userinfo",
+                            headers={"Authorization": f"Bearer {creds.token}"}, timeout=15)
+    response.raise_for_status()
+    identity = response.json()
+    if not identity.get("email_verified") or identity["email"].casefold() != email.casefold():
+        raise SystemExit(f"{account}: wrong Google identity. Sign in again with the expected account.")
+
+
+def access(account, email, authorize):
+    from google.auth.exceptions import RefreshError
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+
+    path = CONFIG / f"{account}.token.json"
+    # Don't block use of a working grant while the browser waits for consent.
+    creds = login(account, email) if authorize else None
+    # Keep refresh and replacement together. Release before running either CLI.
+    with (CONFIG / f"{account}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if creds is None:
+            if not path.exists():
+                raise SystemExit(f"{account}: missing sign-in. Run jp-google {account} login.")
+            saved = json.loads(path.read_text())
+            if saved["email"] != email:
+                raise SystemExit(f"{account}: configured address changed. Run jp-google {account} login.")
+            creds = Credentials.from_authorized_user_info(saved["credentials"])
+            if creds.valid and creds.token:
+                return creds.token
+            try:
+                creds.refresh(Request())
+            except RefreshError as error:
+                if any(isinstance(arg, dict) and arg.get("error") == "invalid_grant"
+                       for arg in error.args):
+                    raise SystemExit(f"{account}: sign-in expired or revoked. Run jp-google {account} login.")
+                raise
+        verify(creds, email, account)
+        with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG, delete=False) as f:
+            json.dump({"email": email, "credentials": json.loads(creds.to_json())}, f)
+        os.replace(f.name, path)
+        return creds.token
+
+
+def main(account, service, *args):
+    if service == "login" and args:
+        raise SystemExit("login takes no arguments")
+    # In particular, Gmail queries after -- can begin with -after: or -attachment:.
+    flags = args[:args.index("--")] if service == "gmail" and "--" in args else args
+    if any(arg.split("=")[0] in {"--access-token", "--oauth_token", "--account", "--client"}
+           or arg.startswith("-a") for arg in flags):
+        raise SystemExit(f"{account}: select identity only with jp-google work|personal. "
+                         "For Gmail queries starting with '-' put -- before the final query. "
+                         "Use --flag=value for flag values starting with '-'.")
+    os.umask(0o077)
+    try:
+        email = (CONFIG / f"{account}.email").read_text().strip()
+        if email.count("@") != 1:
+            raise SystemExit(f"{account}: check {CONFIG}/{account}.email")
+        token = access(account, email, service == "login")
+        if not token:
+            raise SystemExit(f"{account}: no access token. Run jp-google {account} login.")
+    except FileNotFoundError as error:
+        raise SystemExit(f"{account}: missing {error.filename}. See dotfiles setup.")
+    except Warning:
+        # oauthlib reports a scope mismatch before returning credentials.
+        raise SystemExit(f"{account}: check the granted Google permissions. Previous sign-in unchanged.")
+    except Exception as error:
+        # OAuth exceptions can contain callback URLs, credentials or token responses.
+        raise SystemExit(f"{account}: Google authorization failed ({type(error).__name__}). "
+                         f"Check connectivity, consent and jp-google {account} login.")
+    if service == "login":
+        print(f"{account}: signed in and identity verified")
+        return
+    env = os.environ.copy()
+    for key in ("GOG_ACCESS_TOKEN", "GOG_ACCOUNT", "GOG_AUTH_MODE", "GOG_CLIENT", "GWSCLI_OAUTH_TOKEN"):
+        env.pop(key, None)
+    if service == "calendar":
+        env["GWSCLI_OAUTH_TOKEN"] = token
+        command = ["gwscli", "calendar", *args]
+    else:
+        env["GOG_ACCESS_TOKEN"] = token
+        command = ["gog", "--account", email, "gmail", *args]
+    try:
+        os.execvpe(command[0], command, env)
+    except FileNotFoundError:
+        raise SystemExit(f"{account}: {command[0]} missing from PATH. See make install-google-tools.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("account", choices=["work", "personal"])
+    parser.add_argument("service", choices=["login", "gmail", "calendar"])
+    parser.add_argument("args", nargs=argparse.REMAINDER)
+    options = parser.parse_args()
+    main(options.account, options.service, *options.args)

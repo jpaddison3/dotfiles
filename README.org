@@ -10,6 +10,45 @@ Clone to ~~/personal-coding/dotfiles~, not anywhere under ~~/Documents~: macOS p
 - Copy VSCode settings (macOS path)
 - Set up PostgreSQL configuration
 
+** Gmail and Calendar for Gemini in Antigravity
+
+Run ~make install-google-tools~ from the permanent clone (also part of
+~newcomputer.bash~). Keep ~~/.local/bin~ and Homebrew on PATH. This installs
+[[https://github.com/openclaw/gogcli][gog]] and uv via Homebrew if missing. For a missing [[https://developers.google.com/workspace/guides/workspace-cli][gwscli]], it runs Google's
+[[https://dl.google.com/workspace-cli/install.sh][current installer]] with Bash. The executables are on the host PATH. Only
+Gemini gets the new skills, linked from ~gemini-skills/~ into
+~~/.gemini/config/skills/~. Claude and Codex keep their existing connectors
+and meeting instructions. Isolated Estra owners don't inherit host commands
+or sign-ins. Reinstalling leaves existing grants alone.
+
+For each of ~work~ and ~personal~ (replace ACCOUNT below):
+
+1. In the account's [[https://console.cloud.google.com/apis/library][Cloud project]], check Gmail API, Google Calendar API and
+   Calendar MCP (~gmail.googleapis.com~, ~calendar-json.googleapis.com~ and
+   ~calendarmcp.googleapis.com~). Use a dedicated [[https://console.cloud.google.com/auth/clients][Desktop app OAuth client]]
+   marked “Use this client for an AI-powered agent”. Leave Ready's and gdoc's
+   clients and tokens alone. For External apps in Testing, check the test user
+   list and expect [[https://developers.google.com/identity/protocols/oauth2#expiration][seven-day refresh tokens]].
+2. In the private directory ~~/.config/jp-google/~ put the downloaded JSON
+   in ~ACCOUNT.client.json~ and the expected primary Google email address on
+   one line in ~ACCOUNT.email~. Use mode 600. To open a specific Chrome
+   profile, put its directory basename (e.g. ~Profile 2~) in ~ACCOUNT.chrome~.
+   Otherwise sign-in uses the default browser.
+3. Run ~jp-google ACCOUNT login~ on the Mac and approve identity, Gmail
+   modify (including send), calendar list read and event edits. The launcher checks the
+   address on sign-in and refresh, caches each grant privately and passes a
+   short-lived token only to that command. A new login replaces only that
+   account after verification. No native CLI login or account switching needed.
+4. From a fresh Gemini session with host access try ~jp-google ACCOUNT gmail labels list --json~
+   and ~jp-google ACCOUNT calendar list_calendars~. Keep results private.
+   For missing or revoked consent repeat login for the named account.
+   A long command can outlive its token. On a 401, restart the read from
+   the last completed page. Check the result of a write before retrying.
+
+Before February 1, 2027, revisit [[https://workspace.google.com/terms/ai-tools/][Google's AI Tools Addendum]] for agent use
+of gog's Gmail REST calls on both accounts. Check Google's [[https://developers.google.com/workspace/guides/quota-usage-tiers][timeline]] and
+[[https://developers.google.com/workspace/guides/quota-dashboard][internal-use eligibility]] for work. No exception is assumed.
+
 ** Chrome in BB Codex
 
 Run ~make install-bb-chrome~ from the permanent dotfiles clone on a Mac that
