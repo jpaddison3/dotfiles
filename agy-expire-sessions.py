@@ -24,6 +24,18 @@ TRASH = "/opt/homebrew/bin/trash"
 DAYS = 120
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 
+# Estra's sandboxed agents can write their stores. Keep native cleanup
+# confined even if a store references a worktree elsewhere on the Mac.
+ESTRA_PROFILE = """
+(version 1)
+(allow default)
+(deny network* file-write* process-exec)
+(allow process-exec (literal (param "AGY")))
+(deny file-read-data (subpath "/Users") (subpath "/private/var/folders") (subpath "/private/tmp"))
+(allow file-read-data (literal (param "AGY")) (subpath (param "STORE")))
+(allow file-write* (subpath (param "STORE")) (literal "/dev/null"))
+"""
+
 
 def stores():
     yield HOME / ".gemini"
@@ -39,8 +51,16 @@ def stores():
             yield threads / name / "rw/home/.gemini"
 
 
-def preview(env, *args):
-    result = subprocess.run([AGY, "conversations", *args], env=env, cwd=env["HOME"],
+def conversations(store):
+    command = [AGY, "conversations"]
+    if store.is_relative_to(HOME / ".estra2"):
+        return ["/usr/bin/sandbox-exec", "-D", f"STORE={store}", "-D", f"AGY={AGY.resolve()}",
+                "-p", ESTRA_PROFILE, *command]
+    return command
+
+
+def preview(store, env, *args):
+    result = subprocess.run([*conversations(store), *args], env=env, cwd=env["HOME"],
                             capture_output=True, text=True, timeout=120)
     if result.returncode:
         raise ValueError(result.stderr.strip() or f"agy {args[0]} failed")
@@ -115,7 +135,10 @@ def eligible(store, groups, cutoff):
             text = ""
         if "\x00" in text:
             raise ValueError(f"corrupt annotation {cid}")
-        if re.search(r"\b(?:pinned|starred)\s*:\s*(?!false\b|0\b)\S", text):
+        # Ignore quoted pbtxt strings and comments, including titles that
+        # describe the fields themselves. Fields can share a line.
+        fields = re.sub(r'''"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*''', " ", text)
+        if re.search(r"\b(?:pinned|starred)\s*:\s*(?!false\b|0\b)\S", fields):
             keep.add(cid)
         path = store / "conversations" / (cid + ".db")
         if path.stat().st_mtime >= cutoff:
@@ -199,7 +222,7 @@ def apply(store, env, groups, cutoff):
     ids = set().union(*groups.values())
     master, slave = os.openpty()
     with os.fdopen(master, "wb", buffering=0) as terminal, os.fdopen(slave, "rb") as stdin:
-        with subprocess.Popen([AGY, "conversations", "clean", *groups], env=env,
+        with subprocess.Popen([*conversations(store), "clean", *groups], env=env,
                               cwd=env["HOME"], stdin=stdin, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT) as proc:
             try:
@@ -250,10 +273,10 @@ def check_store(account, execute):
         (Path(home) / ".gemini").symlink_to(account)
         env = {"HOME": home, "PATH": "/usr/bin:/bin"}
         cutoff = time.time() - DAYS * 86400
-        listing = preview(env, "list", "--limit", "0")
+        listing = preview(store, env, "list", "--limit", "0")
         if set(re.findall(rf"^({UUID})\s", listing, re.M)) != ids:
             raise ValueError("agy list does not match the local databases")
-        groups = plan(preview(env, "clean", "--older-than", f"{DAYS}d", "--dry-run"))
+        groups = plan(preview(store, env, "clean", "--older-than", f"{DAYS}d", "--dry-run"))
         if not set().union(*groups.values()) <= ids:
             raise ValueError("agy clean returned unexpected conversations")
         selected = eligible(store, groups, cutoff)

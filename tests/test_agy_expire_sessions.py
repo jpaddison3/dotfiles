@@ -123,18 +123,31 @@ esac
         self.conversation(self.thread)
         self.assertEqual(set(expiry.stores()), {self.primary, self.other, discovery, self.thread})
 
+    def test_estra_process_can_write_only_in_its_store(self):
+        store = self.conversation(self.thread).parents[1]
+        outside = self.conversation(self.primary).parents[1] / "outside"
+        # Stand in for agy with a writer under the same sandbox profile.
+        with patch.object(expiry, "AGY", Path("/usr/bin/touch")):
+            command = expiry.conversations(store)
+        subprocess.run([*command, "inside"], cwd=store, check=True)
+        self.assertTrue((store / "inside").exists())
+        result = subprocess.run([*command, outside], cwd=store, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(outside.exists())
+
 
 @unittest.skipUnless(expiry.AGY.is_file(), "requires the Antigravity CLI")
 class NativeTest(Fixture):
     def test_store_selection_boundary_and_protected_trees(self):
         recent = self.conversation(self.primary, age=119)
-        old = self.conversation(self.other, age=120.01, annotation='title: "test"')
+        old = self.conversation(self.other, age=120.01,
+                                annotation=r'title: "Use \"starred: true\"" starred: false')
         worker = self.conversation(self.other, parent=old.stem)
         keep = [self.conversation(self.other, age=119.99),
                 self.conversation(self.other, pinned=True),
                 self.conversation(self.other, active=True),
                 self.conversation(self.other, annotation="pinned: true")]
-        for kwargs in ({"annotation": "starred: true"}, {"age": 1}, {"active": True}):
+        for kwargs in ({"annotation": 'title: "test" starred: true'}, {"age": 1}, {"active": True}):
             root = self.conversation(self.other)
             keep.extend([root, self.conversation(self.other, parent=root.stem, **kwargs)])
         parent = self.conversation(self.other, annotation="pinned: true")

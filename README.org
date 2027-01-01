@@ -130,8 +130,10 @@ message text in ~brain/~ and ~implicit/~ can remain on disk.
 
 Preview with ~agy-expire-sessions.py --dry-run~. Check the logs under
 ~~/.local/share/agy-expire-sessions/~ for skipped stores. The job uses the
-local agy binary, Homebrew Python and trash. It checks agy's proposed
-deletions before confirming, so changes to agy's output can stop cleanup.
+local agy binary, Homebrew Python and trash. It runs agy for each Estra
+home under macOS ~sandbox-exec~ with writes limited to that store. It
+checks agy's proposed deletions before confirming, so changes to agy's
+output can stop cleanup.
 
 To recover a batch before emptying Trash, close agy and take the
 ~agy-expired-~ folder named in the log out of Trash. From that folder,
