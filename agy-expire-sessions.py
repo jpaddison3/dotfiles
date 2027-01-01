@@ -1,9 +1,9 @@
 #!/opt/homebrew/bin/python3
 """Nightly local agy retention. Run without --apply for a dry run.
 
-Recovery: in Trash, look for agy-expired-* and check its store.txt. With agy
-closed, copy the saved conversations/ and annotations/ entries back into that
-store. Never roll back the shared summary index over newer conversations.
+For recovery see README.org. Each agy-expired-* folder in Trash includes
+the store path, files and selected summary rows. Restore the rows too and
+touch the restored databases to restart their 120-day window.
 """
 import argparse
 import os
@@ -33,8 +33,9 @@ def stores():
         entries = os.listdir(threads)
     except FileNotFoundError:
         return
+    # Discovery homes share this layout but have no thr_ prefix.
     for name in sorted(entries):
-        if name.startswith("thr_"):
+        if (threads / name).is_dir():
             yield threads / name / "rw/home/.gemini"
 
 
@@ -156,11 +157,32 @@ def snapshot(store, ids):
     return files
 
 
-def recoverable_copy(store, files):
+def save_summaries(store, dest, ids):
+    # Native cleanup removes these rows. Simply copying the files back leaves
+    # agy list working but the next expiry unable to verify activity or links.
+    index = store / "conversation_summaries.db"
+    with closing(sqlite3.connect(dest / "rows.db", uri=True)) as backup:
+        backup.execute("ATTACH ? AS live", (index.as_uri() + "?mode=ro",))
+        backup.execute("BEGIN")
+        placeholders = ",".join("?" for _ in ids)
+        for table in ("conversation_summaries", "conversation_parents"):
+            if table == "conversation_parents" and not backup.execute(
+                "SELECT 1 FROM live.sqlite_master WHERE name='conversation_parents'"
+            ).fetchone():
+                continue
+            backup.execute(f"CREATE TABLE {table} AS SELECT * FROM live.{table} "
+                           f"WHERE conversation_id IN ({placeholders})", tuple(ids))
+        if backup.execute("SELECT count(*) FROM conversation_summaries").fetchone()[0] != len(ids):
+            raise ValueError("missing recovery summaries")
+        backup.commit()
+
+
+def recoverable_copy(store, files, ids):
     # Keep originals in place for agy's lock, link and modification checks.
     with tempfile.TemporaryDirectory(prefix="agy-expired-") as folder:
         dest = Path(folder)
         (dest / "store.txt").write_text(str(store) + "\n")
+        save_summaries(store, dest, ids)
         for source in files:
             target = dest / source.relative_to(store)
             target.parent.mkdir(exist_ok=True)
@@ -192,7 +214,7 @@ def apply(store, env, groups, cutoff):
                 if b"\nProceed to delete " not in output or plan(output.decode()) != groups:
                     raise ValueError("agy deletion list changed")
                 files = snapshot(store, ids)
-                recoverable_copy(store, files)
+                recoverable_copy(store, files, ids)
                 if eligible(store, groups, cutoff) != groups or snapshot(store, ids) != files:
                     raise ValueError("activity, protection or files changed during backup")
                 terminal.write(b"y\n")

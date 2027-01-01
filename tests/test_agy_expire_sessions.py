@@ -117,6 +117,12 @@ esac
         preview.assert_called_once()
         self.assertTrue(old.exists())
 
+    def test_discovers_both_thread_and_discovery_homes(self):
+        discovery = self.home / ".estra2/kimi/threads/gemini-discovery/rw/home/.gemini"
+        self.conversation(discovery)
+        self.conversation(self.thread)
+        self.assertEqual(set(expiry.stores()), {self.primary, self.other, discovery, self.thread})
+
 
 @unittest.skipUnless(expiry.AGY.is_file(), "requires the Antigravity CLI")
 class NativeTest(Fixture):
@@ -154,13 +160,25 @@ class NativeTest(Fixture):
             self.assertEqual({row[0] for row in db.execute("SELECT conversation_id FROM conversation_summaries")},
                              {path.stem for path in keep})
 
-        # Restored files are visible to agy without reverting the whole index.
+        # Restore only the saved batch, leaving new activity in the index.
+        later = self.conversation(self.other)
         shutil.copytree(backup / "conversations", old.parent, dirs_exist_ok=True)
-        with tempfile.TemporaryDirectory() as home:
-            (Path(home) / ".gemini").symlink_to(self.other)
-            listing = expiry.preview({"HOME": home, "PATH": "/usr/bin:/bin"}, "list", "--limit", "0")
-            self.assertIn(old.stem, listing)
-            self.assertIn(worker.stem, listing)
+        shutil.copytree(backup / "annotations", old.parents[1] / "annotations", dirs_exist_ok=True)
+        old.touch()
+        worker.touch()
+        with closing(sqlite3.connect(old.parents[1] / "conversation_summaries.db")) as db:
+            db.execute("ATTACH ? AS saved", (str(backup / "rows.db"),))
+            self.assertEqual(set(db.execute("SELECT conversation_id FROM saved.conversation_summaries")),
+                             {(old.stem,), (worker.stem,)})
+            db.execute("INSERT OR IGNORE INTO main.conversation_summaries SELECT * FROM saved.conversation_summaries")
+            db.commit()
+            self.assertIn((later.stem,), db.execute("SELECT conversation_id FROM main.conversation_summaries"))
+        self.assertEqual(expiry.check_store(self.other, False), (len(keep) + 3, 1))
+        # A window later, agy can check the restored group's activity again.
+        stamp = time.time() - 121 * 86400
+        for path in (old, worker):
+            os.utime(path, (stamp, stamp))
+        self.assertEqual(expiry.check_store(self.other, False), (len(keep) + 3, 3))
 
     def test_failed_index_does_not_block_thread_store(self):
         broken = self.conversation(self.primary)
