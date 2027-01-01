@@ -134,22 +134,59 @@ sys.modules["requests"] = SimpleNamespace(get=get)
         self.assertFalse(result.stdout)
         self.assertEqual(path.read_text(), wrong)
 
-    def test_install_twice_and_discover(self):
+    def checkout(self):
         clone = self.home / "dotfiles"
         clone.mkdir()
         for name in ("install-google-tools.sh", "jp-google"):
             shutil.copy(ROOT / name, clone)
-        (clone / "claude-skills").symlink_to(ROOT / "claude-skills")
-        subprocess.run([clone / "install-google-tools.sh"], check=True, env=self.env,
-                       stdout=subprocess.PIPE)
-        self.assertFalse((self.home / ".codex-gmail").exists())
-        (self.home / ".codex-gmail").mkdir()
-        for _ in range(2):
-            subprocess.run([clone / "install-google-tools.sh"], check=True, env=self.env,
-                           stdout=subprocess.PIPE)
+        for directory in ("claude-skills", "gemini-skills"):
+            shutil.copytree(ROOT / directory, clone / directory, symlinks=True)
+        return clone
+
+    def assert_gemini_skills(self, clone):
         self.assertTrue((self.bin / "jp-google").samefile(clone / "jp-google"))
-        for provider in (".claude", ".codex", ".codex-gmail", ".gemini/config"):
-            for name in ("gmail", "google-calendar", "meeting-options"):
-                skill = self.home / provider / "skills" / name / "SKILL.md"
-                self.assertTrue(skill.read_text().startswith(f"---\nname: {name}\ndescription: "))
+        root = self.home / ".gemini/config/skills"
+        for name in ("gmail", "google-calendar"):
+            skill = root / name / "SKILL.md"
+            self.assertTrue(skill.read_text().startswith(f"---\nname: {name}\ndescription: "))
+        self.assertTrue((root / "google-calendar/render.py").samefile(
+            clone / "claude-skills/meeting-options/render.py"))
         self.assertFalse((self.home / "refreshed").exists())
+
+    def test_install_only_touches_gemini_skills(self):
+        clone = self.checkout()
+        install = [clone / "install-google-tools.sh"]
+        subprocess.run(install, check=True, env=self.env, stdout=subprocess.PIPE)
+        for provider in (".claude", ".codex", ".codex-gmail"):
+            self.assertFalse((self.home / provider).exists())
+            (self.home / provider / "skills").mkdir(parents=True)
+        subprocess.run(install, check=True, env=self.env, stdout=subprocess.PIPE)
+        self.assert_gemini_skills(clone)
+        for provider in (".claude", ".codex", ".codex-gmail"):
+            self.assertEqual(list((self.home / provider / "skills").iterdir()), [])
+
+    def test_newcomputer_preserves_connector_instructions(self):
+        clone = self.checkout()
+        profiles = [self.home / name / "skills" for name in (".claude", ".codex", ".codex-gmail")]
+        for root in profiles:
+            root.mkdir(parents=True)
+            for name in ("gmail", "google-calendar"):
+                (root / name).symlink_to(self.home / "existing-connector")
+        (self.home / "existing-connector").mkdir()
+
+        # Exercise both automatic skill loops and the per-profile setup, skipping
+        # unrelated machine provisioning (sudo, launch agents, shell settings).
+        script = (ROOT / "newcomputer.bash").read_text()
+        claude = script[script.index("for skill in "):script.index("for claude_config_dir in ")]
+        codex = script[script.index("# Codex skills"):script.index("# Drop links to skills")]
+        subprocess.run(["/bin/bash", "-eu", "-c", claude + codex],
+                       env=dict(self.env, SCRIPTPATH=str(clone)), check=True, stdout=subprocess.PIPE)
+        self.assert_gemini_skills(clone)
+        for root in profiles:
+            for name in ("gmail", "google-calendar"):
+                self.assertTrue((root / name).samefile(self.home / "existing-connector"))
+        for root in profiles[:2]:
+            guidance = (root / "meeting-options/SKILL.md").read_text()
+            self.assertIn("Google Calendar connector", guidance)
+            self.assertNotIn("jp-google", guidance)
+        self.assertFalse((profiles[2] / "meeting-options").is_symlink())

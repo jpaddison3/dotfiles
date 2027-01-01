@@ -10,16 +10,16 @@ Clone to ~~/personal-coding/dotfiles~, not anywhere under ~~/Documents~: macOS p
 - Copy VSCode settings (macOS path)
 - Set up PostgreSQL configuration
 
-** Gmail and Calendar for local agents
+** Gmail and Calendar for Gemini in Antigravity
 
 Run ~make install-google-tools~ from the permanent clone (also part of
 ~newcomputer.bash~). Keep ~~/.local/bin~ and Homebrew on PATH. This installs
 [[https://github.com/openclaw/gogcli][gog]] and uv via Homebrew if missing. For a missing [[https://developers.google.com/workspace/guides/workspace-cli][gwscli]], it runs Google's
-[[https://dl.google.com/workspace-cli/install.sh][current installer]] with Bash. It links ~jp-google~ and
-the Gmail, Google Calendar and meeting-options skills into the usual local
-setup for Claude, Codex (including an existing Gmail profile) and Gemini in Antigravity. Restart
-agent sessions to discover them. Isolated Estra owners don't inherit host
-commands or sign-ins. Reinstalling leaves existing grants alone.
+[[https://dl.google.com/workspace-cli/install.sh][current installer]] with Bash. The executables are on the host PATH. Only
+Gemini gets the new skills, linked from ~gemini-skills/~ into
+~~/.gemini/config/skills/~. Claude and Codex keep their existing connectors
+and meeting instructions. Isolated Estra owners don't inherit host commands
+or sign-ins. Reinstalling leaves existing grants alone.
 
 For each of ~work~ and ~personal~ (replace ACCOUNT below):
 
@@ -39,7 +39,7 @@ For each of ~work~ and ~personal~ (replace ACCOUNT below):
    address on sign-in and refresh, caches each grant privately and passes a
    short-lived token only to that command. A new login replaces only that
    account after verification. No native CLI login or account switching needed.
-4. From a fresh local session try ~jp-google ACCOUNT gmail labels list --json~
+4. From a fresh Gemini session with host access try ~jp-google ACCOUNT gmail labels list --json~
    and ~jp-google ACCOUNT calendar list_calendars~. Keep results private.
    For missing or revoked consent repeat login for the named account.
    A long command can outlive its token. On a 401, restart the read from

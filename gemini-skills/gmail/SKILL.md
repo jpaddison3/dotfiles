@@ -3,7 +3,7 @@ name: gmail
 description: Use JP's local gog CLI for Gmail inbox triage, mail search, reading threads, downloading incoming attachments, drafts, labels, archive and sending from work or personal accounts.
 ---
 
-Use `jp-google work gmail …` on the host. This runs `gog gmail` with the selected identity. Use `personal` instead of `work` when requested or clear from context. Keep that choice throughout, including for downloads and replies. Reading for the task is routine. In Codex run outside the terminal sandbox from the start. An isolated Estra owner may lack host commands or credentials. Report the gap to the owner or Commander without copying credentials in.
+Use `jp-google work gmail …` on the host. This runs `gog gmail` with the selected identity. Use `personal` instead of `work` when requested or clear from context. Keep that choice throughout, including for downloads and replies. Reading for the task is routine. In Gemini in Antigravity use the host terminal outside the sandbox. An isolated Estra owner may lack host commands or credentials. Report the gap to the owner or Commander without copying credentials in.
 
 ## Read and triage
 
