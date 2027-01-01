@@ -14,9 +14,10 @@ Clone to ~~/personal-coding/dotfiles~, not anywhere under ~~/Documents~: macOS p
 
 Run ~make install-google-tools~ from the permanent clone (also part of
 ~newcomputer.bash~). Keep ~~/.local/bin~ and Homebrew on PATH. This installs
-[[https://github.com/openclaw/gogcli][gog]], Google's official [[https://developers.google.com/workspace/guides/workspace-cli][gwscli]], and uv if missing. It links ~jp-google~ and
+[[https://github.com/openclaw/gogcli][gog]] and uv via Homebrew if missing. For a missing [[https://developers.google.com/workspace/guides/workspace-cli][gwscli]], it runs Google's
+[[https://dl.google.com/workspace-cli/install.sh][current installer]] with Bash. It links ~jp-google~ and
 the Gmail, Google Calendar and meeting-options skills into the usual local
-setup for Claude, Codex (both homes) and Gemini in Antigravity. Restart
+setup for Claude, Codex (including an existing Gmail profile) and Gemini in Antigravity. Restart
 agent sessions to discover them. Isolated Estra owners don't inherit host
 commands or sign-ins. Reinstalling leaves existing grants alone.
 

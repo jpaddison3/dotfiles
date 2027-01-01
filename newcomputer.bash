@@ -131,7 +131,9 @@ if [ -d ~/.codex-gmail ]; then
   mkdir -p ~/.codex-gmail/skills
   ln -sfn $SCRIPTPATH/claude-skills/gdoc ~/.codex-gmail/skills/gdoc
 fi
-"$SCRIPTPATH/install-google-tools.sh"
+if ! "$SCRIPTPATH/install-google-tools.sh"; then
+  echo "Google tools setup incomplete. Re-run make install-google-tools after addressing the error above." >&2
+fi
 # Drop links to skills that have since been deleted from claude-skills/
 for link in ~/.claude/skills/* ~/.codex/skills/* ~/.codex-gmail/skills/* ~/.gemini/config/skills/*; do
   if [ -L "$link" ] && [ ! -e "$link" ] && [[ "$(readlink "$link")" == "$SCRIPTPATH"/claude-skills/* ]]; then

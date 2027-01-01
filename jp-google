@@ -59,16 +59,17 @@ def verify(creds, email, account):
 
 
 def access(account, email, authorize):
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
     path = CONFIG / f"{account}.token.json"
+    # Don't block use of a working grant while the browser waits for consent.
+    creds = login(account, email) if authorize else None
     # Keep refresh and replacement together. Release before running either CLI.
     with (CONFIG / f"{account}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if authorize:
-            creds = login(account, email)
-        else:
+        if creds is None:
             if not path.exists():
                 raise SystemExit(f"{account}: missing sign-in. Run jp-google {account} login.")
             saved = json.loads(path.read_text())
@@ -77,7 +78,13 @@ def access(account, email, authorize):
             creds = Credentials.from_authorized_user_info(saved["credentials"])
             if creds.valid and creds.token:
                 return creds.token
-            creds.refresh(Request())
+            try:
+                creds.refresh(Request())
+            except RefreshError as error:
+                if any(isinstance(arg, dict) and arg.get("error") == "invalid_grant"
+                       for arg in error.args):
+                    raise SystemExit(f"{account}: sign-in expired or revoked. Run jp-google {account} login.")
+                raise
         verify(creds, email, account)
         with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG, delete=False) as f:
             json.dump({"email": email, "credentials": json.loads(creds.to_json())}, f)
@@ -88,8 +95,10 @@ def access(account, email, authorize):
 def main(account, service, *args):
     if service == "login" and args:
         raise SystemExit("login takes no arguments")
+    # In particular, Gmail queries after -- can begin with -after: or -attachment:.
+    flags = args[:args.index("--")] if service == "gmail" and "--" in args else args
     if any(arg.split("=")[0] in {"--access-token", "--oauth_token", "--account", "--client"}
-           or arg.startswith("-a") for arg in args):
+           or arg.startswith("-a") for arg in flags):
         raise SystemExit(f"{account}: select identity only with jp-google work|personal")
     os.umask(0o077)
     try:

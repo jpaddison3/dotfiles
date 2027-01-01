@@ -7,7 +7,7 @@ Use `jp-google work gmail …` on the host. This runs `gog gmail` with the selec
 
 ## Read and triage
 
-- Start with a small page of threads, e.g. `jp-google work gmail search 'in:inbox newer_than:7d' --compact --max 25 --json`. For individual messages use `messages search 'has:attachment filename:pdf' --include-attachments --json`. Use the returned token with `--page`, or `--all` for a bounded query. Gather IDs before changing a paged result set.
+- Start with a small page of threads, e.g. `jp-google work gmail search 'in:inbox newer_than:7d' --compact --max 25 --json`. For individual messages use `messages search 'has:attachment filename:pdf' --include-attachments --json`. Use the returned token with `--page`, or drop `--compact` and use `--all` for a bounded query. Put `--` before queries beginning with a minus sign. Gather IDs before changing a paged result set.
 - Read with `thread get THREAD_ID --full --json` or `get MESSAGE_ID --json`. For one incoming file use `attachment MESSAGE_ID ATTACHMENT_ID --out "$BB_THREAD_STORAGE/report.pdf"` with a fresh private filename. Use private scratch outside bb. Keep mail and files out of git and public evidence.
 - For authorized changes, `labels list` resolves names. `thread modify THREAD_ID --add LABEL --remove INBOX` labels and archives the whole thread. Omit either change as needed. Use `batch modify --help` for message IDs. Preview with `--dry-run`.
 

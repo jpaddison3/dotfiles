@@ -30,6 +30,9 @@ link_google_tool() {
 }
 link_google_tool "$checkout/jp-google" "$HOME/.local/bin/jp-google"
 for root in "$HOME"/{.claude,.codex,.codex-gmail,.gemini/config}/skills; do
+  if [[ "$root" == "$HOME/.codex-gmail/skills" && ! -d "$HOME/.codex-gmail" ]]; then
+    continue
+  fi
   mkdir -p "$root"
   for skill in gmail google-calendar meeting-options; do
     link_google_tool "$checkout/claude-skills/$skill" "$root/$skill"
