@@ -34,7 +34,7 @@ For each of ~work~ and ~personal~ (replace ACCOUNT below):
    profile, put its directory basename (e.g. ~Profile 2~) in ~ACCOUNT.chrome~.
    Otherwise sign-in uses the default browser.
 3. Run ~jp-google ACCOUNT login~ on the Mac and approve identity, Gmail
-   modify (including send) and Calendar access. The launcher checks the
+   modify (including send), calendar list read and event edits. The launcher checks the
    address on sign-in and refresh, caches each grant privately and passes a
    short-lived token only to that command. A new login replaces only that
    account after verification. No native CLI login or account switching needed.
