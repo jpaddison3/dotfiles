@@ -20,6 +20,14 @@ spec.loader.exec_module(expiry)
 
 
 class Fixture(unittest.TestCase):
+    def require_sandbox(self):
+        # macOS can deny a second sandbox inside an agent's sandbox.
+        try:
+            subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
+                           check=True, capture_output=True)
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("sandbox-exec unavailable here")
+
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -117,6 +125,16 @@ esac
         preview.assert_called_once()
         self.assertTrue(old.exists())
 
+    def test_missing_spawner_keeps_group_and_reports_why(self):
+        old = self.conversation(self.primary)
+        store = old.parents[1]
+        with closing(sqlite3.connect(store / "conversation_summaries.db")) as db:
+            db.execute("UPDATE conversation_summaries SET spawner_conversation_id=?", (str(uuid.uuid4()),))
+            db.commit()
+        with patch("builtins.print") as log:
+            self.assertEqual(expiry.eligible(store, {old.stem: {old.stem}}, time.time()), {})
+        self.assertIn("missing or unverifiable", log.call_args.args[0])
+
     def test_discovers_both_thread_and_discovery_homes(self):
         discovery = self.home / ".estra2/kimi/threads/gemini-discovery/rw/home/.gemini"
         self.conversation(discovery)
@@ -124,6 +142,7 @@ esac
         self.assertEqual(set(expiry.stores()), {self.primary, self.other, discovery, self.thread})
 
     def test_estra_process_can_write_only_in_its_store(self):
+        self.require_sandbox()
         store = self.conversation(self.thread).parents[1]
         outside = self.conversation(self.primary).parents[1] / "outside"
         # Stand in for agy with a writer under the same sandbox profile.
@@ -138,10 +157,22 @@ esac
 
 @unittest.skipUnless(expiry.AGY.is_file(), "requires the Antigravity CLI")
 class NativeTest(Fixture):
+    def setUp(self):
+        try:
+            master, slave = os.openpty()
+        except PermissionError:
+            self.skipTest("agy confirmation requires permission to open a pty")
+        os.close(master)
+        os.close(slave)
+        super().setUp()
+
     def test_store_selection_boundary_and_protected_trees(self):
         recent = self.conversation(self.primary, age=119)
         old = self.conversation(self.other, age=120.01,
                                 annotation=r'title: "Use \"starred: true\"" starred: false')
+        precompact = old.parents[1] / "conversations_precompact" / old.name
+        precompact.parent.mkdir()
+        shutil.copy2(old, precompact)
         worker = self.conversation(self.other, parent=old.stem)
         keep = [self.conversation(self.other, age=119.99),
                 self.conversation(self.other, pinned=True),
@@ -169,6 +200,8 @@ class NativeTest(Fixture):
             with closing(sqlite3.connect(backup / "conversations" / path.name)) as db:
                 self.assertEqual(db.execute("SELECT cascade_id FROM trajectory_meta").fetchone()[0], path.stem)
         self.assertTrue((backup / "annotations" / (old.stem + ".pbtxt")).is_file())
+        self.assertFalse(precompact.exists())
+        self.assertTrue((backup / "conversations_precompact" / old.name).is_file())
         with closing(sqlite3.connect(old.parents[1] / "conversation_summaries.db")) as db:
             self.assertEqual({row[0] for row in db.execute("SELECT conversation_id FROM conversation_summaries")},
                              {path.stem for path in keep})
@@ -194,6 +227,7 @@ class NativeTest(Fixture):
         self.assertEqual(expiry.check_store(self.other, False), (len(keep) + 3, 3))
 
     def test_failed_index_does_not_block_thread_store(self):
+        self.require_sandbox()
         broken = self.conversation(self.primary)
         (broken.parents[1] / "conversation_summaries.db").write_bytes(b"unreadable")
         old = self.conversation(self.thread)

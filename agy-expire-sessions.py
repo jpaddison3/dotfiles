@@ -106,7 +106,7 @@ def eligible(store, groups, cutoff):
         for cid in members:
             link(root, cid)
     idle = set()
-    unverified = candidates.copy()
+    verified = set()
     index = store / "conversation_summaries.db"
     with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as db:
         for cid, parent, spawner, safe in db.execute("""
@@ -117,15 +117,18 @@ def eligible(store, groups, cutoff):
             link(cid, parent)
             link(cid, spawner)
             if safe is not None:
-                unverified.discard(cid)
+                verified.add(cid)
             if safe:
                 idle.add(cid)
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='conversation_parents'").fetchone():
             for child, parent in db.execute("SELECT conversation_id, parent_id FROM conversation_parents"):
                 link(child, parent)
 
-    if unverified:
-        raise ValueError(f"{len(unverified)} candidate(s) without verifiable activity")
+    if candidates - verified:
+        raise ValueError(f"{len(candidates - verified)} candidate(s) without verifiable activity")
+    missing = {other for cid in candidates for other in links[cid] if other not in verified}
+    if missing:
+        print(f"{store}: keeping linked groups with {len(missing)} missing or unverifiable summaries")
     keep = set(links) - (candidates & idle)
     for cid in candidates:
         annotation = store / "annotations" / (cid + ".pbtxt")
@@ -160,11 +163,13 @@ def eligible(store, groups, cutoff):
 def snapshot(store, ids):
     # Keep WAL data and any pre-compaction copies alongside each database.
     files = {}
-    for folder in ("conversations", "annotations"):
+    for folder in ("conversations", "annotations", "conversations_precompact"):
+        if (store / folder).is_symlink():
+            raise ValueError(f"unexpected symlink in {store / folder}")
         try:
             names = os.listdir(store / folder)
         except FileNotFoundError:
-            if folder == "annotations":
+            if folder != "conversations":
                 continue
             raise
         for name in names:
@@ -213,7 +218,7 @@ def recoverable_copy(store, files, ids):
         subprocess.run([TRASH, dest], check=True, timeout=120)
         if dest.exists():
             raise ValueError("Trash did not take the recovery copy")
-        print(f"Recovery copy in Trash: {dest.name}", flush=True)
+        print(f"{store}: copied to Trash as {dest.name} before confirming deletion", flush=True)
 
 
 def apply(store, env, groups, cutoff):
@@ -258,7 +263,8 @@ def check_store(account, execute):
     except FileNotFoundError:
         return None
     index = store / "conversation_summaries.db"
-    if directory.resolve() != directory or index.is_symlink() or (store / "annotations").is_symlink():
+    if directory.resolve() != directory or any((store / name).is_symlink() for name in
+            ("conversation_summaries.db", "annotations", "conversations_precompact")):
         raise ValueError("unexpected symlink in store")
     ids = {name[:-3] for name in names if name.endswith(".db")}
     if not names:
