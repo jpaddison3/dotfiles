@@ -118,6 +118,13 @@ sys.modules["requests"] = SimpleNamespace(get=get)
         self.assertNotIn("sensitive response", result.stderr)
         self.assertFalse(result.stdout)
 
+    def test_missing_cli_is_distinct_from_missing_authorization(self):
+        (self.bin / "gwscli").rename(self.home / "disabled")
+        result = self.call("personal", "calendar", "list_events")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("personal: gwscli missing from PATH", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_wrong_refresh_does_not_replace_grant_or_run_cli(self):
         path = self.config / "work.token.json"
         wrong = path.read_text().replace('"token": "work"', '"token": "personal"')

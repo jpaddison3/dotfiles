@@ -99,7 +99,9 @@ def main(account, service, *args):
     flags = args[:args.index("--")] if service == "gmail" and "--" in args else args
     if any(arg.split("=")[0] in {"--access-token", "--oauth_token", "--account", "--client"}
            or arg.startswith("-a") for arg in flags):
-        raise SystemExit(f"{account}: select identity only with jp-google work|personal")
+        raise SystemExit(f"{account}: select identity only with jp-google work|personal. "
+                         "For Gmail queries starting with '-' put -- before the final query. "
+                         "Use --flag=value for flag values starting with '-'.")
     os.umask(0o077)
     try:
         email = (CONFIG / f"{account}.email").read_text().strip()
@@ -110,6 +112,9 @@ def main(account, service, *args):
             raise SystemExit(f"{account}: no access token. Run jp-google {account} login.")
     except FileNotFoundError as error:
         raise SystemExit(f"{account}: missing {error.filename}. See dotfiles setup.")
+    except Warning:
+        # oauthlib reports a scope mismatch before returning credentials.
+        raise SystemExit(f"{account}: check the granted Google permissions. Previous sign-in unchanged.")
     except Exception as error:
         # OAuth exceptions can contain callback URLs, credentials or token responses.
         raise SystemExit(f"{account}: Google authorization failed ({type(error).__name__}). "
@@ -122,9 +127,14 @@ def main(account, service, *args):
         env.pop(key, None)
     if service == "calendar":
         env["GWSCLI_OAUTH_TOKEN"] = token
-        os.execvpe("gwscli", ["gwscli", "calendar", *args], env)
-    env["GOG_ACCESS_TOKEN"] = token
-    os.execvpe("gog", ["gog", "--account", email, "gmail", *args], env)
+        command = ["gwscli", "calendar", *args]
+    else:
+        env["GOG_ACCESS_TOKEN"] = token
+        command = ["gog", "--account", email, "gmail", *args]
+    try:
+        os.execvpe(command[0], command, env)
+    except FileNotFoundError:
+        raise SystemExit(f"{account}: {command[0]} missing from PATH. See make install-google-tools.")
 
 
 if __name__ == "__main__":

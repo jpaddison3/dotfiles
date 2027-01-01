@@ -42,6 +42,8 @@ For each of ~work~ and ~personal~ (replace ACCOUNT below):
 4. From a fresh local session try ~jp-google ACCOUNT gmail labels list --json~
    and ~jp-google ACCOUNT calendar list_calendars~. Keep results private.
    For missing or revoked consent repeat login for the named account.
+   A long command can outlive its token. On a 401, restart the read from
+   the last completed page. Check the result of a write before retrying.
 
 Before February 1, 2027, revisit [[https://workspace.google.com/terms/ai-tools/][Google's AI Tools Addendum]] for agent use
 of gog's Gmail REST calls on both accounts. Check Google's [[https://developers.google.com/workspace/guides/quota-usage-tiers][timeline]] and
