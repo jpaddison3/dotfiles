@@ -45,7 +45,7 @@ If ChatGPT is installed in `~/Applications`, use the corresponding path there. I
 
 For an explicit tab mention, follow the vendor's exact-tab matching instructions without fallback. Otherwise use the requested profile, defaulting to `80000hours.org` for work and `Personal` for personal tasks.
 
-For profile selection, start with the documented Chrome family selector. Before using tabs, including after reconnecting or changing tasks, check `await agent.browsers.list()` for a unique Chrome extension with the intended `profileName`. If its `id` differs from the selected browser's `browserId`, switch with `await agent.browsers.get(match.id)`. Read each selected browser's documentation before use. Claim existing tabs from that profile's open-tab list.
+Use the vendor's family selector for initial Chrome selection. In BB Codex, reuse a connection only if it matches the task's profile. Before using tabs, including after reconnecting or changing tasks, check `await agent.browsers.list()` for a unique Chrome extension with the intended `profileName`. If its `id` differs from the selected browser's `browserId`, switch within Chrome using `await agent.browsers.get(match.id)`. Read each selected browser's documentation before use. Claim existing tabs from that profile's open-tab list.
 
 Let the extension handle tab and site access. If it denies access, surface the denial without retrying through another client. Keep the user's requested Chrome session and respect any instruction to avoid native Computer Use. Another browser, native app control, and a fresh browser profile cannot substitute for the requested session.
 
@@ -54,7 +54,7 @@ If blocked, use the guidance below for the observed Chrome-specific blocker in B
 - **App bundle missing, incomplete, or lacking Chrome selection.** Install or update the ChatGPT desktop app.
 - **Browser tooling unavailable.** Follow the bundled instructions to discover `node_repl js`. If it's still unavailable, explain that this BB session lacks the tooling to connect to the Chrome extension and suggest a fresh local BB Codex thread.
 - **Extension connection failed.** Follow the bundled Chrome troubleshooting instructions for the specific failure, including steps to enable the extension in the relevant Chrome profile if needed.
-- **Missing or ambiguous profile.** Explain which profile is missing and ask the user to connect its extension, or clarify an ambiguous match. Don't guess or ask for sign-in.
+- **No unique profile match.** If the profile is absent, ask the user to connect its extension. If names are missing or ambiguous, explain what you can't verify and ask for clarification or an exact tab mention. Don't guess or ask for sign-in.
 - **Tab or sign-in missing.** If the tab can't be matched, ask the user to confirm the profile and whether the tab is open. If the page requests sign-in in the verified profile, ask the user to sign in there.
 - **Site access blocked.** Direct the user to review access for that site in ChatGPT's Chrome website permissions. Use the extension guide below for the current settings path.
 
