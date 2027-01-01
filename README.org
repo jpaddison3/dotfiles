@@ -117,6 +117,26 @@ launchctl bootout gui/$(id -u)/com.jpaddison.codex-auto-update
 launchctl disable gui/$(id -u)/com.jpaddison.codex-auto-update
 #+end_src
 
+** Antigravity CLI conversation retention
+
+Run ~make install-agy-expire-sessions~ from the permanent checkout to
+install or refresh the hard links. ~newcomputer.bash~ runs the same installer.
+At 3:15am local time launchd runs ~agy-expire-sessions.py --apply~. The job
+checks both Gemini accounts and Estra's per-thread homes for conversations
+idle for 120 days. A recent, active, pinned or starred conversation keeps its
+linked conversations too.
+
+Preview with ~agy-expire-sessions.py --dry-run~. Check the logs under
+~~/.local/share/agy-expire-sessions/~ for skipped stores. The job uses the
+local agy binary, Homebrew Python and trash. It checks agy's proposed
+deletions before confirming, so changes to agy's output can stop cleanup.
+
+To recover a saved conversation before emptying Trash, look for the
+~agy-expired-~ folder named in the log. Close agy and copy the conversation
+files and any annotations back to the matching paths under the directory
+in ~store.txt~. The copy covers saved conversations and their annotations.
+It doesn't restore the search index or generated worktrees.
+
 ** Claude Code automatic updates
 
 Run ~make install-claude-auto-update~ from the permanent checkout

@@ -181,6 +181,9 @@ ln -f $SCRIPTPATH/com.jpaddison.codex-expire-sessions.plist ~/Library/LaunchAgen
 launchctl bootout gui/$(id -u)/com.jpaddison.codex-expire-sessions 2>/dev/null || true
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.jpaddison.codex-expire-sessions.plist
 
+# Match the 120-day window for local Antigravity CLI conversations.
+bash "$SCRIPTPATH/install-agy-expire-sessions.sh"
+
 # Daily latest-channel updates for the shared standalone Codex CLI.
 bash "$SCRIPTPATH/install-codex-auto-update.sh"
 
