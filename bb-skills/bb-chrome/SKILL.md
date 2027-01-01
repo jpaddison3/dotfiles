@@ -43,7 +43,9 @@ If the session has no usable Chrome integration, or it reports “The browser ac
 
 If ChatGPT is installed in `~/Applications`, use the corresponding path there. If the layout has changed, look under the app's bundled plugins directory for the OpenAI skill that documents Chrome family selection and its matching client. Follow that skill's bootstrap and import its client by absolute path from the same bundle in the Codex Node tool. For the vendor's availability rule, `bb-chrome` counts as the listed Chrome skill in BB Codex. Chrome still needs to connect successfully through the extension.
 
-For an explicit tab mention, follow the vendor's exact-tab matching instructions. For a plain Chrome request, use the selected skill's documented Chrome family selector. Read the selected browser's documentation before interacting with a tab. To use an already open tab, match it in the extension's open-tab list and claim it through the documented API.
+For an explicit tab mention, follow the vendor's exact-tab matching instructions without fallback. Otherwise use the requested profile, defaulting to `80000hours.org` for work and `Personal` for personal tasks.
+
+For profile selection, start with the documented Chrome family selector. Before using tabs, including after reconnecting or changing tasks, check `await agent.browsers.list()` for a unique Chrome extension with the intended `profileName`. If its `id` differs from the selected browser's `browserId`, switch with `await agent.browsers.get(match.id)`. Read each selected browser's documentation before use. Claim existing tabs from that profile's open-tab list.
 
 Let the extension handle tab and site access. If it denies access, surface the denial without retrying through another client. Keep the user's requested Chrome session and respect any instruction to avoid native Computer Use. Another browser, native app control, and a fresh browser profile cannot substitute for the requested session.
 
@@ -52,8 +54,8 @@ If blocked, use the guidance below for the observed Chrome-specific blocker in B
 - **App bundle missing, incomplete, or lacking Chrome selection.** Install or update the ChatGPT desktop app.
 - **Browser tooling unavailable.** Follow the bundled instructions to discover `node_repl js`. If it's still unavailable, explain that this BB session lacks the tooling to connect to the Chrome extension and suggest a fresh local BB Codex thread.
 - **Extension connection failed.** Follow the bundled Chrome troubleshooting instructions for the specific failure, including steps to enable the extension in the relevant Chrome profile if needed.
-- **Wrong Chrome profile.** If the target tab is in a different profile, have the user connect the extension in that profile or open the tab in the connected profile.
-- **Tab or sign-in missing.** If the tab cannot be matched, ask the user to confirm the profile and whether the tab is open. If the page asks for sign-in, have the user sign in in that Chrome profile.
+- **Missing or ambiguous profile.** Explain which profile is missing and ask the user to connect its extension, or clarify an ambiguous match. Don't guess or ask for sign-in.
+- **Tab or sign-in missing.** If the tab can't be matched, ask the user to confirm the profile and whether the tab is open. If the page requests sign-in in the verified profile, ask the user to sign in there.
 - **Site access blocked.** Direct the user to review access for that site in ChatGPT's Chrome website permissions. Use the extension guide below for the current settings path.
 
 See the [ChatGPT browser extension guide](https://learn.chatgpt.com/docs/chrome-extension) for setup and permissions.
