@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.jpaddison.agy-expire-sessions</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/jpaddison/.local/bin/agy-expire-sessions.py</string>
+        <string>--apply</string>
+    </array>
+    <key>RunAtLoad</key><false/>
+    <!-- Nightly at 3:15am local. Missed calendar runs fire on wake. -->
+    <key>StartCalendarInterval</key>
+    <dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>15</integer></dict>
+    <key>LowPriorityIO</key><true/>
+    <key>Nice</key><integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>/Users/jpaddison/.local/share/agy-expire-sessions/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/jpaddison/.local/share/agy-expire-sessions/launchd.err.log</string>
+</dict>
+</plist>

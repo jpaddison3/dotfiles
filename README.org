@@ -117,6 +117,54 @@ launchctl bootout gui/$(id -u)/com.jpaddison.codex-auto-update
 launchctl disable gui/$(id -u)/com.jpaddison.codex-auto-update
 #+end_src
 
+** Antigravity CLI conversation retention
+
+Run ~make install-agy-expire-sessions~ from the permanent checkout to
+install or refresh the hard links. ~newcomputer.bash~ runs the same installer.
+At 3:15am local time launchd runs ~agy-expire-sessions.py --apply~. The job
+checks both Gemini accounts and Estra's thread and discovery homes for
+conversations idle for 120 days. A recent, active, pinned or starred
+conversation keeps its linked conversations too. This expires saved
+conversations in agy. Separate logs, uploads, scratch files and copies of
+message text in ~brain/~ and ~implicit/~ can remain on disk.
+
+Preview with ~agy-expire-sessions.py --dry-run~. Check the logs under
+~~/.local/share/agy-expire-sessions/~ for skipped stores. The job uses the
+local agy binary, Homebrew Python and trash. It runs agy for each Estra
+home under macOS ~sandbox-exec~ with writes limited to that store. It
+checks agy's proposed deletions before confirming, so changes to agy's
+output can stop cleanup. Each attempt sends a fresh copy to Trash before
+confirming deletion. If agy then fails, retries can leave extra copies in
+Trash. Check the store's result in the log before restoring a batch.
+
+To recover a batch before emptying Trash, close agy and take the
+~agy-expired-~ folder named in the log out of Trash. From that folder,
+check ~store.txt~ and copy the files under ~conversations/~, ~annotations/~
+and ~conversations_precompact/~ back into the matching directories in that
+store, preserving any newer files. Run ~touch~ on each restored
+conversation's ~.db~ to restart its 120-day window. Restore the missing
+summary rows too. Without them a restored conversation can block expiry
+when it reaches 120 days again.
+
+With the same agy schema, the following restores the batch's missing
+summaries without replacing newer entries. Run the shell commands in the
+recovery folder, then enter the SQL at the SQLite prompt.
+#+begin_src sh
+store=$(cat store.txt)
+/opt/homebrew/opt/sqlite/bin/sqlite3 "$store/conversation_summaries.db"
+#+end_src
+#+begin_src sql
+ATTACH 'rows.db' AS saved;
+INSERT OR IGNORE INTO main.conversation_summaries SELECT * FROM saved.conversation_summaries;
+SELECT name FROM saved.sqlite_master WHERE name = 'conversation_parents';
+#+end_src
+If the query prints ~conversation_parents~, restore those links too.
+#+begin_src sql
+INSERT OR IGNORE INTO main.conversation_parents SELECT * FROM saved.conversation_parents;
+#+end_src
+Exit SQLite and run ~agy-expire-sessions.py --dry-run~ to check the store.
+Recovery doesn't restore the search index or generated worktrees.
+
 ** Claude Code automatic updates
 
 Run ~make install-claude-auto-update~ from the permanent checkout
