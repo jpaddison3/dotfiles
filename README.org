@@ -95,6 +95,12 @@ per invocation. Install that backend first in the 80k-coding-tools checkout
 with ~make install-inbox-triage~. The auto command delegates local-time mode
 selection to the backend; the BOD and EOD commands pass their explicit modes.
 
+** Local OpenCode approval review
+
+The opt-in [[file:bb-plugin-auto-approver/README.md][Auto Approver BB plugin]] reviews pending OpenCode shell approvals
+using a local LM Studio model. Start with observation mode; see its setup,
+controls, and [[file:bb-plugin-auto-approver/EVALUATION.md][evaluation record]] before enabling automatic approval.
+
 ** Codex CLI automatic updates
 
 Run ~make install-codex-auto-update~ to install or reload the user launch agent.
